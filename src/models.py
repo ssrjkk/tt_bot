@@ -27,6 +27,9 @@ class TaskDTO:
     enabled: bool = True
     consecutive_failures: int = 0
     alert_threshold: int = 2
+    incident_active: bool = False
+    pending_alert: Optional[str] = None
+    cascade_pending: bool = False
     parent_id: Optional[int] = None
     maintenance_until: Optional[str] = None
     last_checked_at: Optional[str] = None

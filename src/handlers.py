@@ -1073,30 +1073,22 @@ async def cb_task_run(
     if not task:
         await call.answer("Монитор не найден или нет доступа", show_alert=True)
         return
-    await call.answer("Выполняю проверку…")
-    log_entry = await worker_pool.execute_task_immediately(
-        task_id, user_id=call.from_user.id
-    )
+    queued = await worker_pool.enqueue_task(task_id)
+    if not queued:
+        await call.answer(
+            "Проверка уже выполняется или стоит в очереди", show_alert=True
+        )
+        return
     updated_task, logs, stats = await _load_card_view(repo, task_id, call.from_user.id)
     if not updated_task:
         return
-    if log_entry is None:
-        await _safe_edit(
-            call,
-            "<b>Результат проверки не сохранён</b> — монитор удалён "
-            "или база данных недоступна.\n\n"
-            + _render_task_card(updated_task, logs, stats),
-            task_actions_kb(updated_task),
-        )
-        return
-    icon = "✓" if log_entry.result_status == "completed" else "✗"
-    result_text = (
-        f"{icon} <b>Проверка #{task_id}:</b> "
-        f"<code>{log_entry.latency_ms} мс</code> · "
-        f"<code>{html.escape(log_entry.details)}</code>\n\n"
-        + _render_task_card(updated_task, logs, stats)
+    await _safe_edit(
+        call,
+        f"↻ Проверка <b>#{task_id}</b> поставлена в очередь.\n\n"
+        + _render_task_card(updated_task, logs, stats),
+        task_actions_kb(updated_task),
     )
-    await _safe_edit(call, result_text, task_actions_kb(updated_task))
+    await call.answer("Проверка поставлена в очередь")
 
 
 @router.callback_query(F.data.startswith("task:prio:"))

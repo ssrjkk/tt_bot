@@ -284,10 +284,13 @@ async def test_task_actions_uptime_bar_and_idor(db_repo, worker_pool, report_ser
 
     call_run = _make_call(3004, f"task:run:{tid}")
     await cb_task_run(call_run, worker_pool, db_repo)
-    rendered = call_run.message.edit_text.call_args[0][0]
-    assert "✓ UP" in rendered and rendered.count("✓") >= 2
-    # A completed run renders as the ✓ result line + STATUS_BADGES["completed"],
-    # the word "COMPLETED" is never part of the card text.
+    assert "поставлена в очередь" in call_run.message.edit_text.call_args[0][0]
+    await worker_pool.queue.join()
+    view_call = _make_call(3004, f"task:view:{tid}")
+    await cb_task_view(view_call, db_repo)
+    rendered = view_call.message.edit_text.call_args[0][0]
+    assert "✓ UP" in rendered and rendered.count("✓") >= 1
+    # The card has one status badge; the queued result is persisted separately.
     assert "█" in rendered
     assert "84 дн." in rendered
 
@@ -478,29 +481,31 @@ async def test_quick_add_stores_full_title_and_interval(db_repo):
 
 
 @pytest.mark.asyncio
-async def test_task_run_announces_unsaved_result(db_repo, worker_pool, monkeypatch):
-    await db_repo.upsert_user(UserDTO(id=3012, username="lost", full_name="Lost"))
+async def test_task_run_queues_and_dedupes(db_repo, worker_pool, monkeypatch):
+    await db_repo.upsert_user(UserDTO(id=3012, username="queue", full_name="Queue"))
     tid = await db_repo.create_task(
         TaskDTO(
             id=None,
             user_id=3012,
-            title="Write Lost",
+            title="Queued",
             category="backend",
             target_endpoint="https://ok.example",
         )
     )
 
-    async def result_not_persisted(*_args, **_kwargs):
-        return None
+    enqueue = AsyncMock(return_value=False)
+    monkeypatch.setattr(worker_pool, "enqueue_task", enqueue)
+    duplicate = _make_call(3012, f"task:run:{tid}")
+    await cb_task_run(duplicate, worker_pool, db_repo)
+    assert duplicate.answer.call_args.kwargs.get("show_alert") is True
+    duplicate.message.edit_text.assert_not_called()
 
-    monkeypatch.setattr(worker_pool, "execute_task_immediately", result_not_persisted)
-    call = _make_call(3012, f"task:run:{tid}")
-    await cb_task_run(call, worker_pool, db_repo)
-
-    rendered = call.message.edit_text.call_args[0][0]
-    assert "не сохранён" in rendered
-    assert "✓" not in rendered
-    assert "✗" not in rendered
+    enqueue.return_value = True
+    queued = _make_call(3012, f"task:run:{tid}")
+    await cb_task_run(queued, worker_pool, db_repo)
+    assert "поставлена в очередь" in queued.message.edit_text.call_args[0][0]
+    assert "✓" not in queued.message.edit_text.call_args[0][0]
+    assert "✗" not in queued.message.edit_text.call_args[0][0]
 
 
 def _tree_task(user_id: int, title: str, endpoint: str) -> TaskDTO:

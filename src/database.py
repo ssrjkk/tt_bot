@@ -1,5 +1,7 @@
+import asyncio
 import os
 from datetime import datetime, timedelta, timezone
+from functools import wraps
 from typing import Any, Dict, List, Optional
 
 import aiosqlite
@@ -14,6 +16,9 @@ TASK_MIGRATIONS = (
     ("enabled", "INTEGER NOT NULL DEFAULT 1"),
     ("consecutive_failures", "INTEGER NOT NULL DEFAULT 0"),
     ("alert_threshold", "INTEGER NOT NULL DEFAULT 2"),
+    ("incident_active", "INTEGER NOT NULL DEFAULT 0"),
+    ("pending_alert", "TEXT"),
+    ("cascade_pending", "INTEGER NOT NULL DEFAULT 0"),
     ("parent_id", "INTEGER"),
     ("maintenance_until", "TEXT"),
     ("last_checked_at", "TEXT"),
@@ -28,11 +33,14 @@ LOG_MIGRATIONS = (
 
 # Глубина цепи `parent_id`, которую движок ещё считает деревом, а не циклом.
 MAX_TREE_DEPTH = 12
+_UNSET = object()
 
 
 def _row_to_task(row: aiosqlite.Row) -> TaskDTO:
     data = dict(row)
     data["enabled"] = bool(data.get("enabled", 1))
+    data["incident_active"] = bool(data.get("incident_active", 0))
+    data["cascade_pending"] = bool(data.get("cascade_pending", 0))
     return TaskDTO(**data)
 
 
@@ -50,10 +58,20 @@ def _compute_p95(values: List[float]) -> float:
     return round(ordered[idx], 2)
 
 
+def _serialized_write(method):
+    @wraps(method)
+    async def locked(self, *args, **kwargs):
+        async with self._write_lock:
+            return await method(self, *args, **kwargs)
+
+    return locked
+
+
 class DatabaseRepository:
     def __init__(self, db_path: str) -> None:
         self.db_path = db_path
         self._db: Optional[aiosqlite.Connection] = None
+        self._write_lock = asyncio.Lock()
 
     async def init_db(self) -> None:
         if self.db_path != ":memory:":
@@ -107,6 +125,9 @@ class DatabaseRepository:
                 enabled INTEGER NOT NULL DEFAULT 1,
                 consecutive_failures INTEGER NOT NULL DEFAULT 0,
                 alert_threshold INTEGER NOT NULL DEFAULT 2,
+                incident_active INTEGER NOT NULL DEFAULT 0,
+                pending_alert TEXT,
+                cascade_pending INTEGER NOT NULL DEFAULT 0,
                 parent_id INTEGER,
                 maintenance_until TEXT,
                 last_checked_at TEXT,
@@ -168,6 +189,7 @@ class DatabaseRepository:
             await self._db.close()
             self._db = None
 
+    @_serialized_write
     async def reset_stuck_running_tasks(self) -> int:
         now = datetime.now(timezone.utc).isoformat()
         cursor = await self._db.execute(
@@ -178,6 +200,7 @@ class DatabaseRepository:
         await self._db.commit()
         return cursor.rowcount
 
+    @_serialized_write
     async def upsert_user(self, user: UserDTO) -> UserDTO:
         now = datetime.now(timezone.utc).isoformat()
         await self._db.execute(
@@ -194,6 +217,7 @@ class DatabaseRepository:
         user.created_at = now
         return user
 
+    @_serialized_write
     async def create_task(self, task: TaskDTO) -> int:
         now = datetime.now(timezone.utc).isoformat()
         cursor = await self._db.execute(
@@ -201,10 +225,11 @@ class DatabaseRepository:
             INSERT INTO tasks (
                 user_id, title, category, target_endpoint, priority, status,
                 check_interval_sec, expected_status, expected_text, ssl_min_days,
-                enabled, consecutive_failures, alert_threshold, parent_id,
-                maintenance_until, last_checked_at, created_at, updated_at
+                enabled, consecutive_failures, alert_threshold, incident_active,
+                pending_alert, cascade_pending, parent_id, maintenance_until,
+                last_checked_at, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 task.user_id,
@@ -220,6 +245,9 @@ class DatabaseRepository:
                 int(task.enabled),
                 task.consecutive_failures,
                 task.alert_threshold,
+                int(task.incident_active),
+                task.pending_alert,
+                int(task.cascade_pending),
                 task.parent_id,
                 task.maintenance_until,
                 task.last_checked_at,
@@ -282,6 +310,7 @@ class DatabaseRepository:
         row = await cursor.fetchone()
         return int(row["cnt"])
 
+    @_serialized_write
     async def update_task_status(self, task_id: int, new_status: str) -> bool:
         now = datetime.now(timezone.utc).isoformat()
         cursor = await self._db.execute(
@@ -291,6 +320,7 @@ class DatabaseRepository:
         await self._db.commit()
         return cursor.rowcount > 0
 
+    @_serialized_write
     async def update_task_priority(
         self, task_id: int, new_priority: int, user_id: Optional[int] = None
     ) -> bool:
@@ -311,6 +341,7 @@ class DatabaseRepository:
         await self._db.commit()
         return cursor.rowcount > 0
 
+    @_serialized_write
     async def update_task_interval(
         self, task_id: int, interval_sec: int, user_id: Optional[int] = None
     ) -> bool:
@@ -332,6 +363,7 @@ class DatabaseRepository:
         await self._db.commit()
         return cursor.rowcount > 0
 
+    @_serialized_write
     async def update_task_threshold(
         self, task_id: int, threshold: int, user_id: Optional[int] = None
     ) -> bool:
@@ -352,6 +384,7 @@ class DatabaseRepository:
         await self._db.commit()
         return cursor.rowcount > 0
 
+    @_serialized_write
     async def toggle_task_enabled(self, task_id: int, user_id: int) -> Optional[bool]:
         task = await self.get_task_by_id(task_id, user_id=user_id)
         if not task:
@@ -366,6 +399,7 @@ class DatabaseRepository:
         await self._db.commit()
         return new_state
 
+    @_serialized_write
     async def set_all_tasks_enabled(self, user_id: int, enabled: bool) -> int:
         now = datetime.now(timezone.utc).isoformat()
         cursor = await self._db.execute(
@@ -375,6 +409,7 @@ class DatabaseRepository:
         await self._db.commit()
         return cursor.rowcount
 
+    @_serialized_write
     async def update_task_expected_text(
         self, task_id: int, expected_text: str, user_id: Optional[int] = None
     ) -> bool:
@@ -461,6 +496,7 @@ class DatabaseRepository:
         )
         return [_row_to_task(row) for row in await cursor.fetchall()]
 
+    @_serialized_write
     async def set_task_maintenance(
         self, task_id: int, user_id: int, until: Optional[str]
     ) -> int:
@@ -512,6 +548,7 @@ class DatabaseRepository:
                 blocked_by = ancestor
         return blocked_by
 
+    @_serialized_write
     async def set_task_parent(
         self, task_id: int, parent_id: Optional[int], user_id: int
     ) -> bool:
@@ -526,6 +563,33 @@ class DatabaseRepository:
         await self._db.commit()
         return cursor.rowcount > 0
 
+    async def _subtree_height(self, task_id: int, user_id: int) -> int:
+        tasks = await self.get_user_tasks(user_id)
+        by_id = {task.id: task for task in tasks}
+        if task_id not in by_id:
+            return 0
+        kids: Dict[int, List[int]] = {}
+        for task in tasks:
+            parent = by_id.get(task.parent_id or -1)
+            if parent is not None and parent.id != task.id:
+                kids.setdefault(parent.id, []).append(task.id)
+        frontier = [(task_id, 0)]
+        seen = {task_id}
+        height = 0
+        index = 0
+        while index < len(frontier):
+            current, depth = frontier[index]
+            index += 1
+            height = max(height, depth)
+            if depth >= MAX_TREE_DEPTH:
+                continue
+            for child_id in kids.get(current, []):
+                if child_id in seen:
+                    continue
+                seen.add(child_id)
+                frontier.append((child_id, depth + 1))
+        return height
+
     async def _validate_parent_link(
         self, task_id: int, parent_id: int, user_id: int
     ) -> None:
@@ -539,9 +603,11 @@ class DatabaseRepository:
         chain = await self._ancestor_chain(parent_id)
         if any(node.id == task_id for node in chain):
             raise ValueError("Такая связь замкнула бы цикл в дереве мониторов")
-        if len(chain) + 1 > MAX_TREE_DEPTH:
+        height = await self._subtree_height(task_id, user_id)
+        if len(chain) + 1 + height > MAX_TREE_DEPTH:
             raise ValueError(f"Цепочка длиннее {MAX_TREE_DEPTH} мониторов")
 
+    @_serialized_write
     async def delete_task(self, task_id: int, user_id: Optional[int] = None) -> bool:
         if user_id is not None:
             cursor = await self._db.execute(
@@ -561,6 +627,7 @@ class DatabaseRepository:
         await self._db.commit()
         return cursor.rowcount > 0
 
+    @_serialized_write
     async def record_check_result(
         self,
         task_id: int,
@@ -572,16 +639,28 @@ class DatabaseRepository:
         ssl_days_left: Optional[int] = None,
         suppressed: bool = False,
         root_task_id: Optional[int] = None,
+        incident_active: Optional[bool] = None,
+        pending_alert: Any = _UNSET,
+        cascade_pending: Optional[bool] = None,
     ) -> Optional[ExecutionLogDTO]:
         now = datetime.now(timezone.utc).isoformat()
+        state_sets: List[str] = []
+        params: List[Any] = [result_status, consecutive_failures, now, now]
+        if incident_active is not None:
+            state_sets.append("incident_active = ?")
+            params.append(int(incident_active))
+        if pending_alert is not _UNSET:
+            state_sets.append("pending_alert = ?")
+            params.append(pending_alert)
+        if cascade_pending is not None:
+            state_sets.append("cascade_pending = ?")
+            params.append(int(cascade_pending))
+        state_sql = ", " + ", ".join(state_sets) if state_sets else ""
+        params.append(task_id)
         cursor = await self._db.execute(
-            """
-            UPDATE tasks
-            SET status = ?, consecutive_failures = ?,
-                last_checked_at = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (result_status, consecutive_failures, now, now, task_id),
+            "UPDATE tasks SET status = ?, consecutive_failures = ?, "
+            "last_checked_at = ?, updated_at = ?" + state_sql + " WHERE id = ?",
+            tuple(params),
         )
         if cursor.rowcount == 0:
             await self._db.rollback()
@@ -624,6 +703,31 @@ class DatabaseRepository:
             executed_at=now,
         )
 
+    @_serialized_write
+    async def clear_pending_alert(
+        self, task_id: int, user_id: int, expected: str
+    ) -> bool:
+        cursor = await self._db.execute(
+            "UPDATE tasks SET pending_alert = NULL, updated_at = ? "
+            "WHERE id = ? AND user_id = ? AND pending_alert = ?",
+            (datetime.now(timezone.utc).isoformat(), task_id, user_id, expected),
+        )
+        await self._db.commit()
+        return cursor.rowcount > 0
+
+    @_serialized_write
+    async def set_task_cascade_pending(
+        self, task_id: int, user_id: int, pending: bool
+    ) -> bool:
+        cursor = await self._db.execute(
+            "UPDATE tasks SET cascade_pending = ?, updated_at = ? "
+            "WHERE id = ? AND user_id = ?",
+            (int(pending), datetime.now(timezone.utc).isoformat(), task_id, user_id),
+        )
+        await self._db.commit()
+        return cursor.rowcount > 0
+
+    @_serialized_write
     async def add_execution_log(self, log_entry: ExecutionLogDTO) -> int:
         now = log_entry.executed_at or datetime.now(timezone.utc).isoformat()
         cursor = await self._db.execute(
@@ -708,6 +812,7 @@ class DatabaseRepository:
                 due.append(task)
         return due
 
+    @_serialized_write
     async def prune_old_logs(self, retention_days: int = 30) -> int:
         cutoff = (
             datetime.now(timezone.utc) - timedelta(days=retention_days)

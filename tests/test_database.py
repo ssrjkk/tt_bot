@@ -1,3 +1,4 @@
+import asyncio
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
@@ -254,6 +255,9 @@ async def test_schema_migration_from_v1(tmp_path):
     repo = DatabaseRepository(str(legacy_db))
     await repo.init_db()
     try:
+        cursor = await repo._db.execute("PRAGMA table_info(tasks)")
+        columns = {row["name"] for row in await cursor.fetchall()}
+        assert {"incident_active", "pending_alert", "cascade_pending"} <= columns
         task = await repo.get_task_by_id(1)
         assert task is not None
         assert task.expected_text == ""
@@ -261,6 +265,9 @@ async def test_schema_migration_from_v1(tmp_path):
         assert task.enabled is True
         assert task.parent_id is None
         assert task.maintenance_until is None
+        assert task.incident_active is False
+        assert task.pending_alert is None
+        assert task.cascade_pending is False
 
         log = await repo.record_check_result(
             task_id=1,
@@ -462,6 +469,75 @@ async def test_task_subtree_guards_cycles_and_max_depth(db_repo):
     await db_repo._db.commit()
     cyclic = await db_repo.get_task_subtree(a, 4203)
     assert [task.id for task in cyclic] == [a, b]
+
+
+@pytest.mark.asyncio
+async def test_concurrent_reciprocal_links_cannot_create_a_cycle(db_repo):
+    await db_repo.upsert_user(UserDTO(id=4108, username="race", full_name="Race"))
+    a = await _mk(db_repo, 4108, "a")
+    b = await _mk(db_repo, 4108, "b")
+
+    results = await asyncio.gather(
+        db_repo.set_task_parent(a, b, user_id=4108),
+        db_repo.set_task_parent(b, a, user_id=4108),
+        return_exceptions=True,
+    )
+    assert sum(result is True for result in results) == 1
+    assert sum(isinstance(result, ValueError) for result in results) == 1
+    first = await db_repo.get_task_by_id(a)
+    second = await db_repo.get_task_by_id(b)
+    assert not (first.parent_id == b and second.parent_id == a)
+
+
+@pytest.mark.asyncio
+async def test_moving_a_subtree_rejects_depth_overflow(db_repo):
+    from src.database import MAX_TREE_DEPTH
+
+    await db_repo.upsert_user(UserDTO(id=4109, username="move", full_name="Move"))
+    parent = await _mk(db_repo, 4109, "parent")
+    for idx in range(1, MAX_TREE_DEPTH):
+        node = await _mk(db_repo, 4109, f"ancestor{idx}")
+        await db_repo.set_task_parent(node, parent, user_id=4109)
+        parent = node
+    child = await _mk(db_repo, 4109, "child")
+    leaf = await _mk(db_repo, 4109, "leaf")
+    await db_repo.set_task_parent(leaf, child, user_id=4109)
+
+    with pytest.raises(ValueError, match="длиннее"):
+        await db_repo.set_task_parent(child, parent, user_id=4109)
+
+
+@pytest.mark.asyncio
+async def test_write_lock_prevents_interleaved_partial_commit(db_repo, monkeypatch):
+    await db_repo.upsert_user(UserDTO(id=4110, username="tx", full_name="Tx"))
+    a = await _mk(db_repo, 4110, "a")
+    b = await _mk(db_repo, 4110, "b")
+    insert_started = asyncio.Event()
+    allow_insert = asyncio.Event()
+    original_execute = db_repo._db.execute
+
+    async def execute(sql, parameters=()):
+        if "INSERT INTO execution_logs" in sql:
+            insert_started.set()
+            await allow_insert.wait()
+            raise RuntimeError("injected insert failure")
+        return await original_execute(sql, parameters)
+
+    monkeypatch.setattr(db_repo._db, "execute", execute)
+    write = asyncio.create_task(
+        db_repo.record_check_result(a, "failed", 1.0, "x", None, 1)
+    )
+    await insert_started.wait()
+    other = asyncio.create_task(db_repo.update_task_status(b, "completed"))
+    await asyncio.sleep(0.05)
+    assert other.done() is False
+    allow_insert.set()
+    results = await asyncio.gather(write, other, return_exceptions=True)
+    assert isinstance(results[0], RuntimeError)
+    assert results[1] is True
+    assert (await db_repo.get_task_by_id(a)).status == "pending"
+    assert await db_repo.get_task_logs(a) == []
+    assert (await db_repo.get_task_by_id(b)).status == "completed"
 
 
 @pytest.mark.asyncio
