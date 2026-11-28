@@ -48,7 +48,10 @@ controlled intranet stand, not a public deployment.
 
 Key variables are `DB_PATH`, `WORKERS_COUNT`, `PROBE_TIMEOUT_SEC`,
 `SCHEDULER_TICK_SEC`, `LOG_RETENTION_DAYS`, `THROTTLE_RATE_SEC` and `LOG_FORMAT`.
-See `.env.example` for the complete list.
+`ALLOWED_USER_IDS` restricts bot access; it is mandatory when
+`ALLOW_PRIVATE_ENDPOINTS=true`. `MAX_TASKS_PER_USER` (default 100) and
+`MAX_QUEUE_SIZE` (default 1000) bound resource usage. See `.env.example` for the
+complete list.
 
 ## Checks
 

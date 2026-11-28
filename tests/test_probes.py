@@ -186,7 +186,12 @@ def test_is_blocked_ip_variants():
     assert _is_blocked_ip("169.254.169.254") is True
     assert _is_blocked_ip("::1") is True
     assert _is_blocked_ip("::ffff:127.0.0.1") is True
+    assert _is_blocked_ip("100.64.0.1") is True
+    assert _is_blocked_ip("::ffff:100.64.0.1") is True
+    assert _is_blocked_ip("198.18.0.1") is True
+    assert _is_blocked_ip("2001:db8::1") is True
     assert _is_blocked_ip("8.8.8.8") is False
+    assert _is_blocked_ip("::ffff:8.8.8.8") is False
 
 
 @pytest.mark.asyncio

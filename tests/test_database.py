@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import aiosqlite
 import pytest
 
-from src.database import DatabaseRepository
+from src.database import DatabaseRepository, TaskQuotaExceeded
 from src.models import ExecutionLogDTO, TaskDTO, UserDTO
 
 
@@ -203,6 +203,23 @@ async def test_unwritable_result_rolls_back_without_half_written_state(db_repo):
     assert task.status == "pending"
     assert task.consecutive_failures == 0
     assert await db_repo.get_task_logs(tid) == []
+
+
+@pytest.mark.asyncio
+async def test_task_quota_is_enforced_atomically_per_user(tmp_path):
+    repo = DatabaseRepository(str(tmp_path / "quota.db"), max_tasks_per_user=1)
+    await repo.init_db()
+    try:
+        await repo.upsert_user(UserDTO(id=1001, username="a", full_name="A"))
+        await repo.upsert_user(UserDTO(id=1002, username="b", full_name="B"))
+        await _mk(repo, 1001, "first")
+        with pytest.raises(TaskQuotaExceeded, match="лимит 1"):
+            await _mk(repo, 1001, "second")
+        assert await repo.count_user_tasks(1001) == 1
+        await _mk(repo, 1002, "other")
+        assert await repo.count_user_tasks(1002) == 1
+    finally:
+        await repo.close()
 
 
 @pytest.mark.asyncio

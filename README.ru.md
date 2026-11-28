@@ -45,6 +45,9 @@
 | `PROBE_TIMEOUT_SEC` | `10` | Таймаут одной проверки (сек) |
 | `SCHEDULER_TICK_SEC` | `15` | Интервал тика планировщика (сек) |
 | `ALLOW_PRIVATE_ENDPOINTS` | `false` | Разрешить приватные/локальные IP (`true` для intranet) |
+| `ALLOWED_USER_IDS` | пусто | Telegram ID через запятую; обязателен при `ALLOW_PRIVATE_ENDPOINTS=true` |
+| `MAX_TASKS_PER_USER` | `100` | Лимит мониторов одного пользователя |
+| `MAX_QUEUE_SIZE` | `1000` | Максимальная длина очереди проб |
 | `LOG_RETENTION_DAYS` | `30` | Срок хранения `execution_logs` (дней) |
 | `THROTTLE_RATE_SEC` | `0.4` | Anti-flood лимит на пользователя (сек, `0` — выкл.) |
 | `LOG_FORMAT` | `text` | Формат логов: `text` или `json` (включён в `docker-compose.yml`) |

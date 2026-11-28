@@ -39,10 +39,11 @@ class AsyncWorkerPool:
         probe_func: Optional[ProbeCallable] = None,
         prober: Optional[EndpointProber] = None,
         alert_callback: Optional[AlertCallback] = None,
+        queue_size: int = 1000,
     ) -> None:
         self.repo = repo
         self.workers_count = max(1, workers_count)
-        self.queue: asyncio.Queue[int] = asyncio.Queue()
+        self.queue: asyncio.Queue[int] = asyncio.Queue(maxsize=max(1, queue_size))
         self._workers: list[asyncio.Task[None]] = []
         self._in_flight: set[int] = set()
         self._runs: dict[int, asyncio.Task[Optional[ExecutionLogDTO]]] = {}
@@ -80,8 +81,11 @@ class AsyncWorkerPool:
     async def enqueue_task(self, task_id: int) -> bool:
         if task_id in self._in_flight:
             return False
+        try:
+            self.queue.put_nowait(task_id)
+        except asyncio.QueueFull:
+            return False
         self._in_flight.add(task_id)
-        await self.queue.put(task_id)
         return True
 
     async def run_all_user_tasks(self, user_id: int) -> int:

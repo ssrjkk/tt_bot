@@ -54,7 +54,12 @@ MonitorScheduler (тик каждые SCHEDULER_TICK_SEC)
   не отдают commit другой корутине посередине.
 - Любой запуск пробы проходит через single-flight `AsyncWorkerPool`: очередь не добавляет
   повторный `task_id`, а конкурентные прямые вызовы объединяются в один run task.
-- `_SafeResolver` валидирует IP прямо внутри `aiohttp.TCPConnector` (`ttl_dns_cache=0`), а TCP-пробы коннектятся по уже проверенному IP.
+- `_SafeResolver` валидирует IP прямо внутри `aiohttp.TCPConnector` (`ttl_dns_cache=0`),
+  а TCP-пробы коннектятся к уже проверенному IP. Запрещён любой адрес с
+  `ip.is_global == False`, включая CGNAT `100.64.0.0/10` и IPv4-mapped варианты.
+- `ALLOW_PRIVATE_ENDPOINTS=true` не запускается без `ALLOWED_USER_IDS`; allowlist
+  middleware блокирует чужие сообщения и callback-и до обработчиков. Создание мониторов
+  ограничено `MAX_TASKS_PER_USER`, очередь — `MAX_QUEUE_SIZE`.
 - Каждая кнопка в `src/keyboards.py` имеет обработчик в `src/handlers.py`.
 - Инцидент принадлежит верхнему упавшему предку: `find_root_cause()` поднимается по
   `parent_id` до самого дальнего `failed` монитора, а все алерты ниже по цепи пишутся с

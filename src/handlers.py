@@ -9,7 +9,7 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
-from src.database import DatabaseRepository
+from src.database import DatabaseRepository, TaskQuotaExceeded
 from src.keyboards import (
     STATUS_ICONS,
     cancel_fsm_kb,
@@ -478,7 +478,11 @@ async def cmd_quick_add(message: Message, repo: DatabaseRepository) -> None:
         check_interval_sec=interval_min * 60,
         priority=2,
     )
-    task.id = await repo.create_task(task)
+    try:
+        task.id = await repo.create_task(task)
+    except TaskQuotaExceeded as exc:
+        await message.answer(str(exc))
+        return
     await message.answer(
         f"✓ Монитор <b>#{task.id}</b> создан!\n\n" + _render_task_card(task, []),
         reply_markup=task_actions_kb(task),
@@ -984,7 +988,11 @@ async def fsm_process_priority_cb(
     if prio not in (1, 2, 3):
         await call.answer("Некорректный приоритет", show_alert=True)
         return
-    task_id, task = await _save_new_task(call.from_user.id, prio, state, repo)
+    try:
+        task_id, task = await _save_new_task(call.from_user.id, prio, state, repo)
+    except TaskQuotaExceeded as exc:
+        await call.answer(str(exc), show_alert=True)
+        return
     await _safe_edit(
         call,
         f"✓ Монитор <b>#{task_id}</b> создан!\n\n" + _render_task_card(task, []),
@@ -1004,7 +1012,11 @@ async def fsm_process_priority_msg(
         )
         return
     prio = int(message.text.strip())
-    task_id, task = await _save_new_task(message.from_user.id, prio, state, repo)
+    try:
+        task_id, task = await _save_new_task(message.from_user.id, prio, state, repo)
+    except TaskQuotaExceeded as exc:
+        await message.answer(str(exc), reply_markup=main_menu_kb())
+        return
     await message.answer(
         f"✓ Монитор <b>#{task_id}</b> создан!\n\n" + _render_task_card(task, []),
         reply_markup=task_actions_kb(task),
@@ -1076,7 +1088,8 @@ async def cb_task_run(
     queued = await worker_pool.enqueue_task(task_id)
     if not queued:
         await call.answer(
-            "Проверка уже выполняется или стоит в очереди", show_alert=True
+            "Проверка уже выполняется, стоит в очереди или очередь заполнена",
+            show_alert=True,
         )
         return
     updated_task, logs, stats = await _load_card_view(repo, task_id, call.from_user.id)

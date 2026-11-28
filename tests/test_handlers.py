@@ -508,6 +508,19 @@ async def test_task_run_queues_and_dedupes(db_repo, worker_pool, monkeypatch):
     assert "✗" not in queued.message.edit_text.call_args[0][0]
 
 
+@pytest.mark.asyncio
+async def test_quick_add_reports_the_task_quota(db_repo):
+    await db_repo.upsert_user(UserDTO(id=3013, username="quota", full_name="Quota"))
+    db_repo.max_tasks_per_user = 1
+    await cmd_quick_add(
+        _make_message(3013, "/add First https://first.example"), db_repo
+    )
+    denied = _make_message(3013, "/add Second https://second.example")
+    await cmd_quick_add(denied, db_repo)
+    assert "лимит 1" in denied.answer.call_args[0][0]
+    assert len(await db_repo.get_user_tasks(3013)) == 1
+
+
 def _tree_task(user_id: int, title: str, endpoint: str) -> TaskDTO:
     return TaskDTO(
         id=None,
