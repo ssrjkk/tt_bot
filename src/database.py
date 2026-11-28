@@ -449,6 +449,15 @@ class DatabaseRepository:
                 frontier.append(child_id)
         return ordered
 
+    async def get_task_children(self, task_id: int, user_id: int) -> List[TaskDTO]:
+        cursor = await self._db.execute(
+            "SELECT c.* FROM tasks c JOIN tasks p ON p.id = c.parent_id "
+            "WHERE c.parent_id = ? AND c.user_id = ? AND p.user_id = ? "
+            "ORDER BY c.priority DESC, c.id DESC",
+            (task_id, user_id, user_id),
+        )
+        return [_row_to_task(row) for row in await cursor.fetchall()]
+
     async def find_root_cause(self, task_id: int) -> Optional[TaskDTO]:
         """Верхний упавший предок: падение ребёнка — симптом, а не новый инцидент."""
         blocked_by: Optional[TaskDTO] = None

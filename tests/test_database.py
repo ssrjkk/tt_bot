@@ -364,6 +364,33 @@ async def test_task_subtree_is_user_scoped_breadth_first(db_repo):
 
 
 @pytest.mark.asyncio
+async def test_task_children_are_direct_and_user_scoped(db_repo):
+    await db_repo.upsert_user(UserDTO(id=4204, username="kids", full_name="Kids"))
+    await db_repo.upsert_user(UserDTO(id=4205, username="oth", full_name="Oth"))
+    root = await _mk(db_repo, 4204, "root")
+    child = await _mk(db_repo, 4204, "child")
+    paused = await _mk(db_repo, 4204, "paused")
+    leaf = await _mk(db_repo, 4204, "leaf")
+    cross = await _mk(db_repo, 4204, "cross")
+    foreign = await _mk(db_repo, 4205, "foreign")
+    await db_repo.set_task_parent(child, root, user_id=4204)
+    await db_repo.set_task_parent(paused, root, user_id=4204)
+    await db_repo.set_task_parent(leaf, child, user_id=4204)
+    await db_repo.toggle_task_enabled(paused, user_id=4204)
+    await db_repo._db.execute(
+        "UPDATE tasks SET parent_id = ? WHERE id = ?", (foreign, cross)
+    )
+    await db_repo._db.commit()
+
+    children = await db_repo.get_task_children(root, 4204)
+    assert {task.id for task in children} == {child, paused}
+    assert next(task for task in children if task.id == child).enabled is True
+    assert next(task for task in children if task.id == paused).enabled is False
+    assert await db_repo.get_task_children(foreign, 4204) == []
+    assert await db_repo.get_task_children(99999, 4204) == []
+
+
+@pytest.mark.asyncio
 async def test_task_subtree_guards_cycles_and_max_depth(db_repo):
     from src.database import MAX_TREE_DEPTH
 

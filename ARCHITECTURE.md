@@ -35,6 +35,7 @@ MonitorScheduler (тик каждые SCHEDULER_TICK_SEC)
                                                                    • Авто-миграция v1.x -> v2.4
                                                                    • Дерево: tasks.parent_id, logs.root_task_id/suppressed
                                                                    • get_task_subtree(): BFS descendants с user_id/cycle/depth guard
+                                                                   • Recovery cascade: root recovery -> direct children -> next level
                                                                    • Per-monitor SLA 24ч, история 10, /incidents, P95
                                                                            │
                                                                            ▼
@@ -60,5 +61,9 @@ MonitorScheduler (тик каждые SCHEDULER_TICK_SEC)
 - `/impact ID` и `/recheck ID` работают только с поддеревом того же `user_id`; BFS-обход
   хранит `seen` и ограничен `MAX_TREE_DEPTH`, а очередь пропускает выключенные и уже
   выполняемые узлы.
+- Восстановление верхнего упавшего корня запускает волну перепроверок: в очередь идут
+  только прямые активные дети, каждый выздоровевший ребёнок продолжает на следующий
+  уровень. Подавленное восстановление под ещё упавшим предком и успех ниже порога каскад
+  не запускают.
 - `ThrottleMiddleware` защищает бота от флуда нажатиями.
 - Все тесты проходят строго оффлайн (`--allow-hosts=127.0.0.1,::1 --allow-unix-socket`).

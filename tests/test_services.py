@@ -127,6 +127,197 @@ async def test_worker_pool_rechecks_only_enabled_nodes_in_subtree(db_repo):
 
 
 @pytest.mark.asyncio
+async def test_root_recovery_cascades_one_level_at_a_time(db_repo):
+    state = {"fail": True}
+
+    async def probe(_ep):
+        return ProbeResult(ok=not state["fail"], details="probe")
+
+    await db_repo.upsert_user(UserDTO(id=2008, username="wave", full_name="Wave"))
+    root = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2008,
+            title="Root",
+            category="backend",
+            target_endpoint="https://root.example",
+            alert_threshold=1,
+        )
+    )
+    child = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2008,
+            title="Child",
+            category="backend",
+            target_endpoint="https://child.example",
+            alert_threshold=1,
+        )
+    )
+    leaf = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2008,
+            title="Leaf",
+            category="backend",
+            target_endpoint="https://leaf.example",
+            alert_threshold=1,
+        )
+    )
+    paused = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2008,
+            title="Paused",
+            category="backend",
+            target_endpoint="https://paused.example",
+            enabled=False,
+        )
+    )
+    await db_repo.set_task_parent(child, root, user_id=2008)
+    await db_repo.set_task_parent(leaf, child, user_id=2008)
+    await db_repo.set_task_parent(paused, root, user_id=2008)
+
+    pool = AsyncWorkerPool(repo=db_repo, workers_count=1, probe_func=probe)
+    await pool.execute_task_immediately(root)
+    assert pool.queue.qsize() == 0
+
+    state["fail"] = False
+    await pool.execute_task_immediately(root)
+    assert pool.queue.qsize() == 1
+    assert child in pool._in_flight
+    assert leaf not in pool._in_flight and paused not in pool._in_flight
+
+    await db_repo._db.execute(
+        "UPDATE tasks SET status = 'failed', consecutive_failures = 1 WHERE id = ?",
+        (child,),
+    )
+    await db_repo._db.commit()
+    await pool.execute_task_immediately(child)
+    assert leaf in pool._in_flight
+
+
+@pytest.mark.asyncio
+async def test_suppressed_recovery_does_not_cascade(db_repo):
+    async def probe(_ep):
+        return ProbeResult(ok=True, details="probe")
+
+    await db_repo.upsert_user(UserDTO(id=2009, username="supp", full_name="Supp"))
+    root = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2009,
+            title="Root",
+            category="backend",
+            target_endpoint="https://root.example",
+            status="failed",
+            alert_threshold=1,
+        )
+    )
+    child = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2009,
+            title="Child",
+            category="backend",
+            target_endpoint="https://child.example",
+            status="failed",
+            consecutive_failures=1,
+            alert_threshold=1,
+        )
+    )
+    leaf = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2009,
+            title="Leaf",
+            category="backend",
+            target_endpoint="https://leaf.example",
+        )
+    )
+    await db_repo.set_task_parent(child, root, user_id=2009)
+    await db_repo.set_task_parent(leaf, child, user_id=2009)
+
+    pool = AsyncWorkerPool(repo=db_repo, workers_count=1, probe_func=probe)
+    log = await pool.execute_task_immediately(child)
+    assert log.suppressed is True
+    assert pool.queue.qsize() == 0
+
+
+@pytest.mark.asyncio
+async def test_below_threshold_recovery_does_not_cascade(db_repo):
+    async def probe(_ep):
+        return ProbeResult(ok=True, details="probe")
+
+    await db_repo.upsert_user(UserDTO(id=2012, username="edge", full_name="Edge"))
+    root = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2012,
+            title="Root",
+            category="backend",
+            target_endpoint="https://root.example",
+            status="failed",
+            consecutive_failures=1,
+            alert_threshold=2,
+        )
+    )
+    child = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2012,
+            title="Child",
+            category="backend",
+            target_endpoint="https://child.example",
+        )
+    )
+    await db_repo.set_task_parent(child, root, user_id=2012)
+
+    pool = AsyncWorkerPool(repo=db_repo, workers_count=1, probe_func=probe)
+    await pool.execute_task_immediately(root)
+    assert pool.queue.qsize() == 0
+
+
+@pytest.mark.asyncio
+async def test_recovery_cascade_failure_does_not_lose_the_result(db_repo, monkeypatch):
+    async def probe(_ep):
+        return ProbeResult(ok=True, details="probe")
+
+    await db_repo.upsert_user(UserDTO(id=2013, username="err", full_name="Err"))
+    root = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2013,
+            title="Root",
+            category="backend",
+            target_endpoint="https://root.example",
+            status="failed",
+            consecutive_failures=1,
+            alert_threshold=1,
+        )
+    )
+    child = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2013,
+            title="Child",
+            category="backend",
+            target_endpoint="https://child.example",
+        )
+    )
+    await db_repo.set_task_parent(child, root, user_id=2013)
+
+    async def broken(_task_id, _user_id):
+        raise RuntimeError("queue failed")
+
+    pool = AsyncWorkerPool(repo=db_repo, workers_count=1, probe_func=probe)
+    monkeypatch.setattr(pool, "run_task_children", broken)
+    log = await pool.execute_task_immediately(root)
+    assert log.result_status == "completed"
+    assert (await db_repo.get_task_by_id(root)).status == "completed"
+
+
+@pytest.mark.asyncio
 async def test_probe_exception_does_not_kill_worker(db_repo):
     async def crashing_probe(_endpoint: str):
         raise RuntimeError("socket exploded")
