@@ -2,7 +2,29 @@ import time
 from typing import Any, Awaitable, Callable, Dict
 
 from aiogram import BaseMiddleware
-from aiogram.types import CallbackQuery, TelegramObject
+from aiogram.types import CallbackQuery, Message, TelegramObject
+
+
+class AllowlistMiddleware(BaseMiddleware):
+    def __init__(self, allowed_user_ids: frozenset[int] = frozenset()) -> None:
+        self.allowed_user_ids = allowed_user_ids
+
+    async def __call__(
+        self,
+        handler: Callable[[TelegramObject, Dict[str, Any]], Awaitable[Any]],
+        event: TelegramObject,
+        data: Dict[str, Any],
+    ) -> Any:
+        if not self.allowed_user_ids:
+            return await handler(event, data)
+        user = getattr(event, "from_user", None)
+        if user is not None and user.id in self.allowed_user_ids:
+            return await handler(event, data)
+        if isinstance(event, CallbackQuery):
+            await event.answer("Доступ запрещён", show_alert=True)
+        elif isinstance(event, Message):
+            await event.answer("Доступ запрещён")
+        return None
 
 
 class ThrottleMiddleware(BaseMiddleware):

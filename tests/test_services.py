@@ -593,6 +593,34 @@ async def test_concurrent_direct_execution_coalesces(db_repo):
 
 
 @pytest.mark.asyncio
+async def test_worker_pool_queue_is_bounded_without_inflight_leak(db_repo):
+    await db_repo.upsert_user(UserDTO(id=2019, username="full", full_name="Full"))
+    first = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2019,
+            title="First",
+            category="backend",
+            target_endpoint="https://first.example",
+        )
+    )
+    second = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2019,
+            title="Second",
+            category="backend",
+            target_endpoint="https://second.example",
+        )
+    )
+    pool = AsyncWorkerPool(repo=db_repo, workers_count=1, queue_size=1)
+    assert await pool.enqueue_task(first) is True
+    assert await pool.enqueue_task(second) is False
+    assert pool.queue.qsize() == 1
+    assert pool._in_flight == {first}
+
+
+@pytest.mark.asyncio
 async def test_probe_exception_does_not_kill_worker(db_repo):
     async def crashing_probe(_endpoint: str):
         raise RuntimeError("socket exploded")

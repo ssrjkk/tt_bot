@@ -10,7 +10,7 @@ from aiogram.types import BotCommand
 from src.config import load_settings
 from src.database import DatabaseRepository
 from src.handlers import router
-from src.middlewares import ThrottleMiddleware
+from src.middlewares import AllowlistMiddleware, ThrottleMiddleware
 from src.models import ExecutionLogDTO, TaskDTO
 from src.probes import EndpointProber
 from src.services import (
@@ -85,7 +85,9 @@ async def main() -> None:
     settings = load_settings(require_token=True)
     configure_logging(settings.log_format)
 
-    repo = DatabaseRepository(settings.db_path)
+    repo = DatabaseRepository(
+        settings.db_path, max_tasks_per_user=settings.max_tasks_per_user
+    )
     await repo.init_db()
     recovered_count = await repo.reset_stuck_running_tasks()
     if recovered_count:
@@ -102,6 +104,7 @@ async def main() -> None:
         repo=repo,
         workers_count=settings.workers_count,
         prober=prober,
+        queue_size=settings.max_queue_size,
         alert_callback=build_alert_sender(bot),
     )
     scheduler = MonitorScheduler(
@@ -116,7 +119,10 @@ async def main() -> None:
     await scheduler.start()
 
     dp = Dispatcher()
+    allowlist = AllowlistMiddleware(settings.allowed_user_ids)
     throttle = ThrottleMiddleware(rate_limit_sec=settings.throttle_rate_sec)
+    dp.message.middleware(allowlist)
+    dp.callback_query.middleware(allowlist)
     dp.message.middleware(throttle)
     dp.callback_query.middleware(throttle)
     dp["repo"] = repo

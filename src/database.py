@@ -36,6 +36,10 @@ MAX_TREE_DEPTH = 12
 _UNSET = object()
 
 
+class TaskQuotaExceeded(RuntimeError):
+    pass
+
+
 def _row_to_task(row: aiosqlite.Row) -> TaskDTO:
     data = dict(row)
     data["enabled"] = bool(data.get("enabled", 1))
@@ -68,8 +72,9 @@ def _serialized_write(method):
 
 
 class DatabaseRepository:
-    def __init__(self, db_path: str) -> None:
+    def __init__(self, db_path: str, max_tasks_per_user: int = 100) -> None:
         self.db_path = db_path
+        self.max_tasks_per_user = max(1, max_tasks_per_user)
         self._db: Optional[aiosqlite.Connection] = None
         self._write_lock = asyncio.Lock()
 
@@ -220,6 +225,10 @@ class DatabaseRepository:
     @_serialized_write
     async def create_task(self, task: TaskDTO) -> int:
         now = datetime.now(timezone.utc).isoformat()
+        if await self.count_user_tasks(task.user_id) >= self.max_tasks_per_user:
+            raise TaskQuotaExceeded(
+                f"Достигнут лимит {self.max_tasks_per_user} мониторов на пользователя"
+            )
         cursor = await self._db.execute(
             """
             INSERT INTO tasks (

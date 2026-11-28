@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from aiogram.types import CallbackQuery, Message, User
 
-from src.middlewares import ThrottleMiddleware
+from src.middlewares import AllowlistMiddleware, ThrottleMiddleware
 
 
 @pytest.mark.asyncio
@@ -30,6 +30,32 @@ async def test_throttle_blocks_rapid_callback_and_allows_after_reset():
     res3 = await mw(handler, msg, {})
     assert res3 == "ok"
     assert handler.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_allowlist_blocks_foreign_users_and_passes_members():
+    mw = AllowlistMiddleware(frozenset({77}))
+    handler = AsyncMock(return_value="ok")
+    allowed = MagicMock(spec=Message)
+    allowed.from_user = User(id=77, is_bot=False, first_name="Allowed")
+    allowed.answer = AsyncMock()
+    assert await mw(handler, allowed, {}) == "ok"
+
+    denied = MagicMock(spec=CallbackQuery)
+    denied.from_user = User(id=88, is_bot=False, first_name="Denied")
+    denied.answer = AsyncMock()
+    assert await mw(handler, denied, {}) is None
+    denied.answer.assert_awaited_once_with("Доступ запрещён", show_alert=True)
+    assert handler.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_empty_allowlist_keeps_public_mode():
+    mw = AllowlistMiddleware()
+    handler = AsyncMock(return_value="ok")
+    event = MagicMock(spec=Message)
+    event.from_user = User(id=88, is_bot=False, first_name="Any")
+    assert await mw(handler, event, {}) == "ok"
 
 
 @pytest.mark.asyncio

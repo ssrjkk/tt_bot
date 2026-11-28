@@ -24,6 +24,11 @@
   `MAX_TREE_DEPTH = 12`. В карточке монитора появилась кнопка «Воздействие».
 
 ### Fixed
+- **SSRF и публичный доступ к private network закрыты.** Фильтр запрещает любой
+  неглобальный адрес (`ip.is_global == False`), поэтому CGNAT `100.64.0.0/10` и его
+  IPv4-mapped варианты больше не проходят. `ALLOW_PRIVATE_ENDPOINTS=true` требует
+  непустой `ALLOWED_USER_IDS`, а allowlist-middleware блокирует чужие сообщения и
+  callback-и. Добавлены лимит `MAX_TASKS_PER_USER` и bounded `MAX_QUEUE_SIZE`.
 - **Результаты проб больше не теряются на гонках.** Все записи в SQLite сериализованы
   общим write-lock, поэтому `UPDATE tasks` и `INSERT execution_logs` не могут быть
   закоммичены другой корутиной посередине. Ручная проверка идёт через ту же очередь,
