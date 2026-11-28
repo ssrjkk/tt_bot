@@ -11,19 +11,19 @@
       "file": "docs/screenshots/home.jpg",
       "source": "docs/index.html",
       "render": "playwright chromium viewport 1440x900 scale 1 jpeg quality 85",
-      "source_blob": "f4ceed277a62868a4f815b5597938bc276f24ec9"
+      "source_blob": "52245296a276426a4b83253d655a92de31975ddf"
     },
     {
       "file": "docs/screenshots/content.jpg",
       "source": "docs/index.html",
       "render": "playwright chromium viewport 1440x900 scale 1 jpeg quality 85, scroll to #checklist minus 330px",
-      "source_blob": "f4ceed277a62868a4f815b5597938bc276f24ec9"
+      "source_blob": "52245296a276426a4b83253d655a92de31975ddf"
     },
     {
       "file": "docs/screenshots/mobile.jpg",
       "source": "docs/index.html",
       "render": "playwright chromium viewport 390x844 scale 2 jpeg quality 85",
-      "source_blob": "f4ceed277a62868a4f815b5597938bc276f24ec9"
+      "source_blob": "52245296a276426a4b83253d655a92de31975ddf"
     }
   ]
 }

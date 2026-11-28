@@ -28,6 +28,7 @@ class TaskDTO:
     consecutive_failures: int = 0
     alert_threshold: int = 2
     parent_id: Optional[int] = None
+    maintenance_until: Optional[str] = None
     last_checked_at: Optional[str] = None
     created_at: Optional[str] = None
     updated_at: Optional[str] = None

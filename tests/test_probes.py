@@ -106,9 +106,11 @@ def test_subtree_ops_commands_are_documented():
         text = (root / rel).read_text(encoding="utf-8")
         assert "/impact" in text, rel
         assert "/recheck" in text, rel
+        assert "/maintenance" in text, rel
     landing = (root / "docs" / "index.html").read_text(encoding="utf-8")
     assert "карта воздействия <code>/impact</code>" in landing
     assert "перепроверка поддерева <code>/recheck</code>" in landing
+    assert "<code>/maintenance</code> — окно без алертов на ветку" in landing
 
 
 def test_recovery_cascade_is_documented():

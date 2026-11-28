@@ -15,6 +15,7 @@ TASK_MIGRATIONS = (
     ("consecutive_failures", "INTEGER NOT NULL DEFAULT 0"),
     ("alert_threshold", "INTEGER NOT NULL DEFAULT 2"),
     ("parent_id", "INTEGER"),
+    ("maintenance_until", "TEXT"),
     ("last_checked_at", "TEXT"),
 )
 
@@ -107,6 +108,7 @@ class DatabaseRepository:
                 consecutive_failures INTEGER NOT NULL DEFAULT 0,
                 alert_threshold INTEGER NOT NULL DEFAULT 2,
                 parent_id INTEGER,
+                maintenance_until TEXT,
                 last_checked_at TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
@@ -200,9 +202,9 @@ class DatabaseRepository:
                 user_id, title, category, target_endpoint, priority, status,
                 check_interval_sec, expected_status, expected_text, ssl_min_days,
                 enabled, consecutive_failures, alert_threshold, parent_id,
-                last_checked_at, created_at, updated_at
+                maintenance_until, last_checked_at, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 task.user_id,
@@ -219,6 +221,7 @@ class DatabaseRepository:
                 task.consecutive_failures,
                 task.alert_threshold,
                 task.parent_id,
+                task.maintenance_until,
                 task.last_checked_at,
                 now,
                 now,
@@ -457,6 +460,49 @@ class DatabaseRepository:
             (task_id, user_id, user_id),
         )
         return [_row_to_task(row) for row in await cursor.fetchall()]
+
+    async def set_task_maintenance(
+        self, task_id: int, user_id: int, until: Optional[str]
+    ) -> int:
+        subtree = await self.get_task_subtree(task_id, user_id)
+        if not subtree:
+            return 0
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            for task in subtree:
+                await self._db.execute(
+                    "UPDATE tasks SET maintenance_until = ?, updated_at = ? "
+                    "WHERE id = ? AND user_id = ?",
+                    (until, now, task.id, user_id),
+                )
+            await self._db.commit()
+        except Exception:
+            await self._db.rollback()
+            raise
+        return len(subtree)
+
+    async def get_active_maintenance_until(
+        self, task_id: int, user_id: int
+    ) -> Optional[str]:
+        task = await self.get_task_by_id(task_id, user_id=user_id)
+        if task is None:
+            return None
+        now = datetime.now(timezone.utc)
+        active = []
+        for node in [task, *await self._ancestor_chain(task_id)]:
+            if node.user_id != user_id or not node.maintenance_until:
+                continue
+            try:
+                until = datetime.fromisoformat(
+                    node.maintenance_until.replace("Z", "+00:00")
+                )
+            except ValueError:
+                continue
+            if until.tzinfo is None:
+                until = until.replace(tzinfo=timezone.utc)
+            if until > now:
+                active.append(until)
+        return max(active).isoformat() if active else None
 
     async def find_root_cause(self, task_id: int) -> Optional[TaskDTO]:
         """Верхний упавший предок: падение ребёнка — симптом, а не новый инцидент."""

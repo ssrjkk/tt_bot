@@ -6,7 +6,7 @@
 
 ```text
 Telegram Bot API (/start, /add, /status, /incidents, /stats, /export, /help, /cancel,
-                   /link, /tree, /impact, /recheck)
+                   /link, /tree, /impact, /recheck, /maintenance)
        │
        ▼
 src/middlewares.py (ThrottleMiddleware — anti-flood per user_id)
@@ -36,6 +36,7 @@ MonitorScheduler (тик каждые SCHEDULER_TICK_SEC)
                                                                    • Дерево: tasks.parent_id, logs.root_task_id/suppressed
                                                                    • get_task_subtree(): BFS descendants с user_id/cycle/depth guard
                                                                    • Recovery cascade: root recovery -> direct children -> next level
+                                                                   • Maintenance: tasks.maintenance_until, inherited alert silence
                                                                    • Per-monitor SLA 24ч, история 10, /incidents, P95
                                                                            │
                                                                            ▼
@@ -65,5 +66,8 @@ MonitorScheduler (тик каждые SCHEDULER_TICK_SEC)
   только прямые активные дети, каждый выздоровевший ребёнок продолжает на следующий
   уровень. Подавленное восстановление под ещё упавшим предком и успех ниже порога каскад
   не запускают.
+- `/maintenance ID MINUTES|-` пишет `maintenance_until` всему поддереву того же `user_id`.
+  Активное окно наследуется от предков, подавляет incident/recovery уведомления, но не
+  останавливает пробы; просроченное или нечитаемое значение не глушит алерты.
 - `ThrottleMiddleware` защищает бота от флуда нажатиями.
 - Все тесты проходят строго оффлайн (`--allow-hosts=127.0.0.1,::1 --allow-unix-socket`).

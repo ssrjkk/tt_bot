@@ -20,10 +20,11 @@ The full Russian documentation is in [README.ru.md](README.ru.md).
 - Anti-rebinding SSRF guard with redirects disabled by default.
 - Background scheduler and bulk incident actions.
 - Monitor dependency tree: `/link` wires services together, `/tree` renders it, `/impact ID`
-  shows the dependent blast radius, and `/recheck ID` queues the whole subtree. A failure
-  below a failed ancestor is stored as an attributed symptom (`suppressed`, `root_task_id`)
-  instead of firing its own alert. When the top failed root recovers, its direct children
-  are rechecked automatically; each recovered child continues the wave one level down.
+  shows the dependent blast radius, and `/recheck ID` queues the whole subtree. `/maintenance ID 30`
+  opens a 30-minute alert-silence window for the node and all descendants while probes keep
+  running. A failure below a failed ancestor is stored as an attributed symptom (`suppressed`,
+  `root_task_id`) instead of firing its own alert. When the top failed root recovers, its direct
+  children are rechecked automatically; each recovered child continues the wave one level down.
 - Per-user Telegram isolation, anti-flood middleware and sanitized CSV export.
 - SQLite WAL history, automatic migrations and structured JSON logs.
 - Per-monitor SLA, P50/P95 latency and threshold alerts.

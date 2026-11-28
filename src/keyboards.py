@@ -90,6 +90,16 @@ def impact_kb(task_id: int) -> InlineKeyboardMarkup:
                 )
             ],
             [
+                InlineKeyboardButton(
+                    text="‖ Обслуживание 30м",
+                    callback_data=f"tree:maintenance:{task_id}:30",
+                ),
+                InlineKeyboardButton(
+                    text="▸ Снять окно",
+                    callback_data=f"tree:maintenance:{task_id}:0",
+                ),
+            ],
+            [
                 InlineKeyboardButton(text="← Дерево", callback_data="menu:tree"),
                 InlineKeyboardButton(text="Меню", callback_data="menu:home"),
             ],

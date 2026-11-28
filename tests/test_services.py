@@ -1,5 +1,6 @@
 import asyncio
 import sqlite3
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -315,6 +316,103 @@ async def test_recovery_cascade_failure_does_not_lose_the_result(db_repo, monkey
     log = await pool.execute_task_immediately(root)
     assert log.result_status == "completed"
     assert (await db_repo.get_task_by_id(root)).status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_active_maintenance_suppresses_inherited_recovery_alert(db_repo):
+    async def probe(_ep):
+        return ProbeResult(ok=True, details="probe")
+
+    events = []
+
+    async def on_alert(task, log_dto, recovered):
+        events.append((task.id, recovered))
+
+    await db_repo.upsert_user(UserDTO(id=2014, username="mnt", full_name="Mnt"))
+    root = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2014,
+            title="Root",
+            category="backend",
+            target_endpoint="https://root.example",
+        )
+    )
+    child = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2014,
+            title="Child",
+            category="backend",
+            target_endpoint="https://child.example",
+            status="failed",
+            consecutive_failures=1,
+            alert_threshold=1,
+        )
+    )
+    await db_repo.set_task_parent(child, root, user_id=2014)
+    until = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
+    await db_repo.set_task_maintenance(root, 2014, until)
+
+    pool = AsyncWorkerPool(
+        repo=db_repo, workers_count=1, probe_func=probe, alert_callback=on_alert
+    )
+    log = await pool.execute_task_immediately(child)
+    assert log.result_status == "completed"
+    assert events == []
+
+    await db_repo.set_task_maintenance(root, 2014, None)
+    await db_repo._db.execute(
+        "UPDATE tasks SET status = 'failed', consecutive_failures = 1 WHERE id = ?",
+        (child,),
+    )
+    await db_repo._db.commit()
+    await pool.execute_task_immediately(child)
+    assert events == [(child, True)]
+
+
+@pytest.mark.asyncio
+async def test_expired_or_unreadable_maintenance_does_not_suppress_alert(
+    db_repo, monkeypatch
+):
+    async def probe(_ep):
+        return ProbeResult(ok=False, details="probe")
+
+    events = []
+
+    async def on_alert(task, log_dto, recovered):
+        events.append((task.id, recovered))
+
+    await db_repo.upsert_user(UserDTO(id=2015, username="old", full_name="Old"))
+    task_id = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2015,
+            title="Task",
+            category="backend",
+            target_endpoint="https://task.example",
+            alert_threshold=1,
+            maintenance_until=(
+                datetime.now(timezone.utc) - timedelta(seconds=1)
+            ).isoformat(),
+        )
+    )
+    pool = AsyncWorkerPool(
+        repo=db_repo, workers_count=1, probe_func=probe, alert_callback=on_alert
+    )
+    await pool.execute_task_immediately(task_id)
+    assert events == [(task_id, False)]
+
+    async def broken(_task_id, _user_id):
+        raise RuntimeError("maintenance read failed")
+
+    monkeypatch.setattr(db_repo, "get_active_maintenance_until", broken)
+    await db_repo._db.execute(
+        "UPDATE tasks SET consecutive_failures = 0 WHERE id = ?", (task_id,)
+    )
+    await db_repo._db.commit()
+    await pool.execute_task_immediately(task_id)
+    assert events == [(task_id, False), (task_id, False)]
 
 
 @pytest.mark.asyncio

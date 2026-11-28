@@ -203,6 +203,15 @@ class AsyncWorkerPool:
         if event is None:
             return
         try:
+            maintenance_until = await self.repo.get_active_maintenance_until(
+                task.id, task.user_id
+            )
+        except Exception:
+            logger.exception("Failed to read maintenance window for task #%s", task.id)
+            maintenance_until = None
+        if maintenance_until:
+            return
+        try:
             await self.alert_callback(task, log_dto, event)
         except Exception:
             logger.exception("Failed to send alert for task #%s", task.id)
