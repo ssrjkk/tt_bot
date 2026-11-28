@@ -19,8 +19,10 @@ CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
 def _sanitize_csv_cell(value: Any) -> Any:
-    if isinstance(value, str) and value.startswith(CSV_FORMULA_PREFIXES):
-        return f"'{value}"
+    if isinstance(value, str):
+        stripped = value.lstrip()
+        if stripped.startswith(CSV_FORMULA_PREFIXES):
+            return "'" + stripped
     return value
 
 

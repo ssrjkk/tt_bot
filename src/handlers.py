@@ -31,6 +31,7 @@ from src.states import CreateTaskSG
 router = Router()
 PAGE_SIZE = 6
 ALLOWED_FILTERS = {"all", "completed", "failed", "pending"}
+ALLOWED_CATEGORIES = {"backend", "qa_test", "rpc_node", "devops"}
 
 STATUS_BADGES = {
     "completed": "✓ UP",
@@ -86,7 +87,7 @@ def _format_interval(sec: int) -> str:
     return f"каждые {sec // 60} мин"
 
 
-def _maintenance_until_text(value: Optional[str]) -> Optional[str]:
+def _parse_maintenance_until(value: Optional[str]) -> Optional[datetime]:
     if not value:
         return None
     try:
@@ -95,9 +96,42 @@ def _maintenance_until_text(value: Optional[str]) -> Optional[str]:
         return None
     if until.tzinfo is None:
         until = until.replace(tzinfo=timezone.utc)
-    if until <= datetime.now(timezone.utc):
-        return None
-    return until.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    return until if until > datetime.now(timezone.utc) else None
+
+
+def _maintenance_until_text(value: Optional[str]) -> Optional[str]:
+    until = _parse_maintenance_until(value)
+    return (
+        until.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if until else None
+    )
+
+
+def _effective_maintenance_map(tasks: List[TaskDTO]) -> Dict[int, str]:
+    by_id = {task.id: task for task in tasks if task.id is not None}
+    cache: Dict[int, Optional[datetime]] = {}
+
+    def resolve(task_id: int, seen: set) -> Optional[datetime]:
+        if task_id in cache:
+            return cache[task_id]
+        if task_id in seen:
+            return None
+        task = by_id.get(task_id)
+        if task is None:
+            return None
+        candidates = [_parse_maintenance_until(task.maintenance_until)]
+        if task.parent_id in by_id:
+            candidates.append(resolve(task.parent_id, seen | {task_id}))
+        active = [value for value in candidates if value is not None]
+        result = max(active) if active else None
+        cache[task_id] = result
+        return result
+
+    result: Dict[int, str] = {}
+    for task_id in by_id:
+        until = resolve(task_id, set())
+        if until is not None:
+            result[task_id] = until.isoformat()
+    return result
 
 
 def _build_uptime_bar(logs: List[ExecutionLogDTO]) -> str:
@@ -247,11 +281,15 @@ def _split_tree(tasks: List[TaskDTO]) -> tuple[dict, dict, list]:
     return by_id, kids, roots
 
 
-def _tree_line(task: TaskDTO, branch: str, note: str = "") -> str:
+def _tree_line(
+    task: TaskDTO, branch: str, note: str = "", maintenance_until: Optional[str] = None
+) -> str:
     mark = TREE_MARKS.get(task.status, "—")
     pause = " · пауза" if not task.enabled else ""
     maintenance = (
-        " · обслуживание" if _maintenance_until_text(task.maintenance_until) else ""
+        " · обслуживание"
+        if _maintenance_until_text(maintenance_until or task.maintenance_until)
+        else ""
     )
     title = html.escape((task.title or "")[:32])
     return (
@@ -267,6 +305,7 @@ def _walk_tree(
     lines: List[str],
     task_id: int,
     depth: int,
+    maintenance: Dict[int, str],
 ) -> None:
     seen.add(task_id)
     children = kids.get(task_id, [])
@@ -275,12 +314,20 @@ def _walk_tree(
         branch = "  " * depth + ("└─ " if last else "├─ ")
         child = by_id[child_id]
         if child_id in seen:
-            lines.append(_tree_line(child, branch, " · ⟲ цикл"))
+            lines.append(
+                _tree_line(child, branch, " · ⟲ цикл", maintenance.get(child_id))
+            )
         elif depth >= TREE_MAX_DEPTH:
-            lines.append(_tree_line(child, branch, " · глубина обрезана"))
+            lines.append(
+                _tree_line(
+                    child, branch, " · глубина обрезана", maintenance.get(child_id)
+                )
+            )
         else:
-            lines.append(_tree_line(child, branch))
-            _walk_tree(by_id, kids, seen, lines, child_id, depth + 1)
+            lines.append(
+                _tree_line(child, branch, maintenance_until=maintenance.get(child_id))
+            )
+            _walk_tree(by_id, kids, seen, lines, child_id, depth + 1, maintenance)
 
 
 def _join_tree_lines(lines: List[str]) -> List[str]:
@@ -303,17 +350,20 @@ def _render_tree_text(tasks: List[TaskDTO]) -> str:
             "Добавьте сервис: <code>/add Название https://url [мин]</code>"
         )
     by_id, kids, roots = _split_tree(tasks)
+    maintenance = _effective_maintenance_map(tasks)
     lines: List[str] = []
     seen: set = set()
     for root_id in roots:
-        lines.append(_tree_line(by_id[root_id], ""))
-        _walk_tree(by_id, kids, seen, lines, root_id, 0)
+        lines.append(
+            _tree_line(by_id[root_id], "", maintenance_until=maintenance.get(root_id))
+        )
+        _walk_tree(by_id, kids, seen, lines, root_id, 0, maintenance)
     loops = [task for task in tasks if task.id not in seen]
     if loops:
         lines.append("\n<b>Вне дерева:</b>")
         for task in loops:
             note = f" · предок #{task.parent_id} вне дерева"
-            lines.append(_tree_line(task, "", note))
+            lines.append(_tree_line(task, "", note, maintenance.get(task.id)))
     body = _join_tree_lines(lines)
     links = sum(
         1 for task in tasks if task.parent_id in by_id and task.parent_id != task.id
@@ -328,10 +378,8 @@ def _render_impact_text(root: TaskDTO, subtree: List[TaskDTO]) -> str:
     down = sum(task.status == "failed" for task in descendants)
     up = sum(task.status == "completed" for task in descendants)
     paused = sum(not task.enabled for task in descendants)
-    maintenance = sum(
-        _maintenance_until_text(task.maintenance_until) is not None
-        for task in descendants
-    )
+    maintenance_map = _effective_maintenance_map(subtree)
+    maintenance = sum(task.id in maintenance_map for task in descendants)
     title = html.escape((root.title or "")[:32])
     lines = [
         f"<b>Воздействие #{root.id} {title}</b>",
@@ -339,8 +387,10 @@ def _render_impact_text(root: TaskDTO, subtree: List[TaskDTO]) -> str:
         f"· UP: {up} · DOWN: {down} · пауза: {paused} · обслуживание: {maintenance}",
     ]
     if descendants:
-        tree_lines = [_tree_line(root, "")]
-        _walk_tree(by_id, kids, set(), tree_lines, root.id, 0)
+        tree_lines = [
+            _tree_line(root, "", maintenance_until=maintenance_map.get(root.id))
+        ]
+        _walk_tree(by_id, kids, set(), tree_lines, root.id, 0, maintenance_map)
         lines.extend(["", *_join_tree_lines(tree_lines)])
     else:
         lines.append("· Зависимых сервисов нет — ветка не затрагивает другие узлы.")
@@ -354,6 +404,7 @@ async def _load_card_view(
     task = await repo.get_task_by_id(task_id, user_id=user_id)
     if not task:
         return None, [], {}
+    task.maintenance_until = await repo.get_active_maintenance_until(task_id, user_id)
     logs = await repo.get_task_logs(task_id, limit=10, user_id=user_id)
     stats = await repo.get_task_stats(task_id, user_id=user_id)
     return task, logs, stats
@@ -406,6 +457,9 @@ async def cmd_help(message: Message) -> None:
         "• /expect <code>ID строка|-</code> — проверка текста в ответе\n"
         "• /link <code>ID РОДИТЕЛЬ|-</code> — зависимость в дереве мониторинга\n"
         "• /tree — дерево сервисов и подавленные по причине алерты\n"
+        "• /impact <code>ID</code> — зависимые сервисы и зона влияния\n"
+        "• /recheck <code>ID</code> — перепроверить узел и поддерево\n"
+        "• /maintenance <code>ID МИНУТЫ|-</code> — окно без алертов на ветку\n"
         "• /status — список мониторов одной сводкой\n"
         "• /incidents — последние инциденты и быстрый ретрай\n"
         "• /stats — аналитика и SLA за 24 часа\n"
@@ -929,6 +983,9 @@ async def fsm_process_title(message: Message, state: FSMContext) -> None:
 @router.callback_query(CreateTaskSG.waiting_for_category, F.data.startswith("cat:"))
 async def fsm_process_category(call: CallbackQuery, state: FSMContext) -> None:
     category = call.data.split(":", 1)[1]
+    if category not in ALLOWED_CATEGORIES:
+        await call.answer("Некорректная категория", show_alert=True)
+        return
     await state.update_data(category=category)
     await state.set_state(CreateTaskSG.waiting_for_endpoint)
     await _safe_edit(

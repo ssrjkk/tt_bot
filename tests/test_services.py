@@ -811,6 +811,7 @@ async def test_csv_formula_injection_sanitization(db_repo, report_service):
     assert _sanitize_csv_cell("+cmd") == "'+cmd"
     assert _sanitize_csv_cell("-1+1") == "'-1+1"
     assert _sanitize_csv_cell("@evil") == "'@evil"
+    assert _sanitize_csv_cell("  =1+1") == "'=1+1"
     assert _sanitize_csv_cell("Normal Title") == "Normal Title"
 
     await db_repo.upsert_user(UserDTO(id=2005, username="csv", full_name="CSV"))
