@@ -80,6 +80,23 @@ def main_menu_kb() -> InlineKeyboardMarkup:
     )
 
 
+def impact_kb(task_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="↻ Перепроверить поддерево",
+                    callback_data=f"tree:recheck:{task_id}",
+                )
+            ],
+            [
+                InlineKeyboardButton(text="← Дерево", callback_data="menu:tree"),
+                InlineKeyboardButton(text="Меню", callback_data="menu:home"),
+            ],
+        ]
+    )
+
+
 def incidents_kb(has_incidents: bool = False) -> InlineKeyboardMarkup:
     rows = []
     if has_incidents:
@@ -250,6 +267,13 @@ def task_actions_kb(task: TaskDTO) -> InlineKeyboardMarkup:
                     text="▸ Проверить сейчас",
                     callback_data=f"task:run:{task.id}",
                 )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="Воздействие",
+                    callback_data=f"task:impact:{task.id}",
+                ),
+                InlineKeyboardButton(text="Дерево", callback_data="menu:tree"),
             ],
             [
                 InlineKeyboardButton(

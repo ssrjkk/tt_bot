@@ -64,6 +64,69 @@ async def test_worker_pool_run_all_dedup_and_exports(
 
 
 @pytest.mark.asyncio
+async def test_worker_pool_rechecks_only_enabled_nodes_in_subtree(db_repo):
+    await db_repo.upsert_user(UserDTO(id=2007, username="sub", full_name="Sub"))
+    root = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2007,
+            title="Root",
+            category="backend",
+            target_endpoint="https://root.example",
+        )
+    )
+    child = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2007,
+            title="Child",
+            category="backend",
+            target_endpoint="https://child.example",
+        )
+    )
+    leaf = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2007,
+            title="Leaf",
+            category="backend",
+            target_endpoint="https://leaf.example",
+        )
+    )
+    paused = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2007,
+            title="Paused",
+            category="backend",
+            target_endpoint="https://paused.example",
+            enabled=False,
+        )
+    )
+    outsider = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2007,
+            title="Outsider",
+            category="backend",
+            target_endpoint="https://outside.example",
+        )
+    )
+    await db_repo.set_task_parent(child, root, user_id=2007)
+    await db_repo.set_task_parent(leaf, child, user_id=2007)
+    await db_repo.set_task_parent(paused, root, user_id=2007)
+
+    async def ok_probe(_ep):
+        return True, "ok"
+
+    pool = AsyncWorkerPool(repo=db_repo, workers_count=1, probe_func=ok_probe)
+    assert await pool.run_task_subtree(root, 2007) == 3
+    assert pool.queue.qsize() == 3
+    assert await pool.run_task_subtree(root, 2007) == 0
+    assert outsider not in pool._in_flight and paused not in pool._in_flight
+
+
+@pytest.mark.asyncio
 async def test_probe_exception_does_not_kill_worker(db_repo):
     async def crashing_probe(_endpoint: str):
         raise RuntimeError("socket exploded")

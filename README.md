@@ -19,7 +19,8 @@ The full Russian documentation is in [README.ru.md](README.ru.md).
 - HTTP status and body checks, TLS expiry checks and TCP port probes.
 - Anti-rebinding SSRF guard with redirects disabled by default.
 - Background scheduler and bulk incident actions.
-- Monitor dependency tree: `/link` wires services together, `/tree` renders it, and a failure
+- Monitor dependency tree: `/link` wires services together, `/tree` renders it, `/impact ID`
+  shows the dependent blast radius, and `/recheck ID` queues the whole subtree. A failure
   below a failed ancestor is stored as an attributed symptom (`suppressed`, `root_task_id`)
   instead of firing its own alert.
 - Per-user Telegram isolation, anti-flood middleware and sanitized CSV export.

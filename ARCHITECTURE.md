@@ -5,7 +5,8 @@
 ## Поток данных
 
 ```text
-Telegram Bot API (/start, /add, /status, /incidents, /stats, /export, /help, /cancel)
+Telegram Bot API (/start, /add, /status, /incidents, /stats, /export, /help, /cancel,
+                   /link, /tree, /impact, /recheck)
        │
        ▼
 src/middlewares.py (ThrottleMiddleware — anti-flood per user_id)
@@ -33,6 +34,7 @@ MonitorScheduler (тик каждые SCHEDULER_TICK_SEC)
                                                                    • SQLite WAL + busy_timeout=5000
                                                                    • Авто-миграция v1.x -> v2.4
                                                                    • Дерево: tasks.parent_id, logs.root_task_id/suppressed
+                                                                   • get_task_subtree(): BFS descendants с user_id/cycle/depth guard
                                                                    • Per-monitor SLA 24ч, история 10, /incidents, P95
                                                                            │
                                                                            ▼
@@ -55,5 +57,8 @@ MonitorScheduler (тик каждые SCHEDULER_TICK_SEC)
   вручную прямо в БД, не зацикливает обход.
 - `/tree` всегда помещается в сообщение Telegram: рендер ограничивает вывод бюджетом
   `TREE_CHAR_BUDGET` по знакам, потому что `html.escape` раздувает заголовок после обрезки.
+- `/impact ID` и `/recheck ID` работают только с поддеревом того же `user_id`; BFS-обход
+  хранит `seen` и ограничен `MAX_TREE_DEPTH`, а очередь пропускает выключенные и уже
+  выполняемые узлы.
 - `ThrottleMiddleware` защищает бота от флуда нажатиями.
 - Все тесты проходят строго оффлайн (`--allow-hosts=127.0.0.1,::1 --allow-unix-socket`).

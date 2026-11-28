@@ -12,6 +12,7 @@ from src.handlers import (
     _parse_link_args,
     _parse_quick_add_args,
     _render_incidents_text,
+    _render_impact_text,
     _render_stats_text,
     _render_task_card,
     _render_tree_text,
@@ -29,6 +30,7 @@ from src.handlers import (
     cb_stats,
     cb_task_delete_ask,
     cb_task_delete_confirm,
+    cb_task_impact,
     cb_task_interval,
     cb_task_logs,
     cb_task_logs_csv,
@@ -39,13 +41,16 @@ from src.handlers import (
     cb_task_view,
     cb_tasks_list,
     cb_tree,
+    cb_tree_recheck,
     cmd_cancel,
     cmd_expect,
     cmd_export,
     cmd_help,
     cmd_incidents,
+    cmd_impact,
     cmd_link,
     cmd_quick_add,
+    cmd_recheck,
     cmd_start,
     cmd_stats,
     cmd_status,
@@ -640,6 +645,121 @@ def test_tree_rendering_escapes_html_in_titles():
     )
     out = _render_tree_text([task])
     assert "<script>" not in out and "&lt;script&gt;" in out
+
+
+def test_render_impact_text_counts_descendants_and_respects_budget():
+    def node(tid, title, parent=None, status="completed", enabled=True):
+        return TaskDTO(
+            id=tid,
+            user_id=1,
+            title=title,
+            category="backend",
+            target_endpoint=f"https://{tid}.example",
+            status=status,
+            parent_id=parent,
+            enabled=enabled,
+        )
+
+    root = node(1, "<script>root</script>", status="failed")
+    child = node(2, "child", parent=1)
+    leaf = node(3, "leaf", parent=2, status="failed", enabled=False)
+    rendered = _render_impact_text(root, [root, child, leaf])
+    assert "Воздействие #1" in rendered
+    assert "&lt;script&gt;" in rendered and "<script>" not in rendered
+    assert "зависимых: 2" in rendered
+    assert "UP: 1 · DOWN: 1 · пауза: 1" in rendered
+    assert "└─" in rendered and "/recheck 1" in rendered
+    assert "Зависимых сервисов нет" in _render_impact_text(root, [root])
+
+    wide = [root] + [node(idx, "<&>" * 40, parent=1) for idx in range(2, 400)]
+    capped = _render_impact_text(root, wide)
+    assert "ещё" in capped and len(capped) < TELEGRAM_MAX_LEN
+
+
+@pytest.mark.asyncio
+async def test_impact_and_recheck_commands_enforce_ownership(db_repo):
+    await db_repo.upsert_user(UserDTO(id=3205, username="imp", full_name="Imp"))
+    await db_repo.upsert_user(UserDTO(id=3206, username="oth", full_name="Oth"))
+    root = await db_repo.create_task(_tree_task(3205, "Root", "https://r.example"))
+    child = await db_repo.create_task(_tree_task(3205, "Child", "https://c.example"))
+    await db_repo.set_task_parent(child, root, user_id=3205)
+
+    bad = _make_message(3205, "/impact")
+    await cmd_impact(bad, db_repo)
+    assert "Формат:" in bad.answer.call_args[0][0]
+
+    msg = _make_message(3205, f"/impact {root}")
+    await cmd_impact(msg, db_repo)
+    text = msg.answer.call_args[0][0]
+    assert "Воздействие" in text and f"#{child}" in text
+    markup = msg.answer.call_args[1]["reply_markup"]
+    assert f"tree:recheck:{root}" in {
+        button.callback_data for row in markup.inline_keyboard for button in row
+    }
+
+    pool = MagicMock()
+    pool.run_task_subtree = AsyncMock(return_value=2)
+    recheck = _make_message(3205, f"/recheck {root}")
+    await cmd_recheck(recheck, db_repo, pool)
+    pool.run_task_subtree.assert_awaited_once_with(root, 3205)
+    assert "2" in recheck.answer.call_args[0][0]
+
+    invalid = _make_message(3205, "/recheck")
+    await cmd_recheck(invalid, db_repo, pool)
+    assert "Формат:" in invalid.answer.call_args[0][0]
+    missing = _make_message(3205, "/recheck 99999")
+    await cmd_recheck(missing, db_repo, pool)
+    assert "нет доступа" in missing.answer.call_args[0][0]
+
+    pool.run_task_subtree = AsyncMock(return_value=0)
+    idle = _make_message(3205, f"/recheck {root}")
+    await cmd_recheck(idle, db_repo, pool)
+    assert "Нет активных узлов" in idle.answer.call_args[0][0]
+
+    foreign = _make_message(3206, f"/impact {root}")
+    await cmd_impact(foreign, db_repo)
+    assert "нет доступа" in foreign.answer.call_args[0][0]
+    assert "Root" not in foreign.answer.call_args[0][0]
+
+
+@pytest.mark.asyncio
+async def test_impact_callbacks_render_and_queue_subtree(db_repo):
+    await db_repo.upsert_user(UserDTO(id=3207, username="cbi", full_name="Cbi"))
+    root = await db_repo.create_task(_tree_task(3207, "Root", "https://r.example"))
+    child = await db_repo.create_task(_tree_task(3207, "Child", "https://c.example"))
+    await db_repo.set_task_parent(child, root, user_id=3207)
+
+    call = _make_call(3207, f"task:impact:{root}")
+    await cb_task_impact(call, db_repo)
+    assert "Воздействие" in call.message.edit_text.call_args[0][0]
+    call.answer.assert_called_once()
+
+    pool = MagicMock()
+    pool.run_task_subtree = AsyncMock(return_value=2)
+    queued = _make_call(3207, f"tree:recheck:{root}")
+    await cb_tree_recheck(queued, db_repo, pool)
+    pool.run_task_subtree.assert_awaited_once_with(root, 3207)
+    assert "2" in queued.message.edit_text.call_args[0][0]
+    queued.answer.assert_called_once()
+
+    invalid = _make_call(3207, "task:impact:abc")
+    await cb_task_impact(invalid, db_repo)
+    invalid.answer.assert_awaited_once_with(
+        "Монитор не найден или нет доступа", show_alert=True
+    )
+
+    missing = _make_call(3207, "tree:recheck:99999")
+    await cb_tree_recheck(missing, db_repo, pool)
+    missing.answer.assert_awaited_once_with(
+        "Монитор не найден или нет доступа", show_alert=True
+    )
+
+    pool.run_task_subtree = AsyncMock(return_value=0)
+    idle = _make_call(3207, f"tree:recheck:{root}")
+    await cb_tree_recheck(idle, db_repo, pool)
+    idle.answer.assert_awaited_once_with(
+        "Нет активных узлов: все на паузе или уже в очереди", show_alert=True
+    )
 
 
 def test_incidents_and_stats_surface_root_cause():

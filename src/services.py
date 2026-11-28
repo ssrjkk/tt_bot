@@ -95,6 +95,15 @@ class AsyncWorkerPool:
                     queued += 1
         return queued
 
+    async def run_task_subtree(self, task_id: int, user_id: int) -> int:
+        tasks = await self.repo.get_task_subtree(task_id, user_id)
+        queued = 0
+        for task in tasks:
+            if task.enabled and task.id is not None:
+                if await self.enqueue_task(task.id):
+                    queued += 1
+        return queued
+
     async def _run_probe(self, task: TaskDTO) -> ProbeResult:
         try:
             if self.probe_func is not None:
