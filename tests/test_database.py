@@ -339,6 +339,56 @@ async def test_link_chain_stops_at_max_tree_depth(db_repo):
 
 
 @pytest.mark.asyncio
+async def test_task_subtree_is_user_scoped_breadth_first(db_repo):
+    await db_repo.upsert_user(UserDTO(id=4201, username="sub", full_name="Sub"))
+    await db_repo.upsert_user(UserDTO(id=4202, username="oth", full_name="Oth"))
+    root = await _mk(db_repo, 4201, "root")
+    left = await _mk(db_repo, 4201, "left")
+    right = await _mk(db_repo, 4201, "right")
+    leaf = await _mk(db_repo, 4201, "leaf")
+    foreign = await _mk(db_repo, 4202, "foreign")
+    foreign_leaf = await _mk(db_repo, 4202, "foreign leaf")
+    await db_repo.set_task_parent(left, root, user_id=4201)
+    await db_repo.set_task_parent(right, root, user_id=4201)
+    await db_repo.set_task_parent(leaf, left, user_id=4201)
+    await db_repo.set_task_parent(foreign_leaf, foreign, user_id=4202)
+
+    subtree = await db_repo.get_task_subtree(root, 4201)
+    ids = [task.id for task in subtree]
+    assert ids[0] == root
+    assert set(ids) == {root, left, right, leaf}
+    assert ids.index(leaf) > ids.index(left)
+    assert foreign not in ids and foreign_leaf not in ids
+    assert await db_repo.get_task_subtree(foreign, 4201) == []
+    assert await db_repo.get_task_subtree(99999, 4201) == []
+
+
+@pytest.mark.asyncio
+async def test_task_subtree_guards_cycles_and_max_depth(db_repo):
+    from src.database import MAX_TREE_DEPTH
+
+    await db_repo.upsert_user(UserDTO(id=4203, username="deep", full_name="Deep"))
+    ids = [await _mk(db_repo, 4203, "root")]
+    for idx in range(1, MAX_TREE_DEPTH + 3):
+        ids.append(await _mk(db_repo, 4203, f"node{idx}"))
+        await db_repo._db.execute(
+            "UPDATE tasks SET parent_id = ? WHERE id = ?", (ids[-2], ids[-1])
+        )
+    await db_repo._db.commit()
+
+    subtree = await db_repo.get_task_subtree(ids[0], 4203)
+    assert [task.id for task in subtree] == ids[: MAX_TREE_DEPTH + 1]
+
+    a = await _mk(db_repo, 4203, "cycle-a")
+    b = await _mk(db_repo, 4203, "cycle-b")
+    await db_repo.set_task_parent(b, a, user_id=4203)
+    await db_repo._db.execute("UPDATE tasks SET parent_id = ? WHERE id = ?", (b, a))
+    await db_repo._db.commit()
+    cyclic = await db_repo.get_task_subtree(a, 4203)
+    assert [task.id for task in cyclic] == [a, b]
+
+
+@pytest.mark.asyncio
 async def test_find_root_cause_picks_topmost_failed_ancestor(db_repo):
     await db_repo.upsert_user(UserDTO(id=4104, username="r", full_name="R"))
     top = await _mk(db_repo, 4104, "edge")

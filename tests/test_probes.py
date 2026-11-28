@@ -100,6 +100,17 @@ def test_landing_page_version_claims_match_the_bot():
         assert claims == {pat: {BOT_VERSION} for pat in patterns}, (name, claims)
 
 
+def test_subtree_ops_commands_are_documented():
+    root = Path(__file__).resolve().parents[1]
+    for rel in ("README.md", "README.ru.md", "docs/index.html"):
+        text = (root / rel).read_text(encoding="utf-8")
+        assert "/impact" in text, rel
+        assert "/recheck" in text, rel
+    landing = (root / "docs" / "index.html").read_text(encoding="utf-8")
+    assert "карта воздействия <code>/impact</code>" in landing
+    assert "перепроверка поддерева <code>/recheck</code>" in landing
+
+
 @pytest.mark.asyncio
 async def test_verify_ssl_reports_unavailable_expired_and_skipped(monkeypatch):
     prober = EndpointProber(timeout_sec=1.0, allow_private=True)

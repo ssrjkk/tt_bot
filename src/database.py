@@ -417,6 +417,38 @@ class DatabaseRepository:
             current = parent.id
         return chain
 
+    async def get_task_subtree(self, task_id: int, user_id: int) -> List[TaskDTO]:
+        """Корень и потомки в BFS-порядке, в пределах того же user_id."""
+        root = await self.get_task_by_id(task_id, user_id=user_id)
+        if root is None:
+            return []
+        tasks = await self.get_user_tasks(user_id)
+        by_id = {task.id: task for task in tasks}
+        kids: Dict[int, List[int]] = {}
+        for task in tasks:
+            parent = by_id.get(task.parent_id or -1)
+            if parent is not None and parent.id != task.id:
+                kids.setdefault(parent.id, []).append(task.id)
+
+        ordered = [root]
+        seen = {root.id}
+        frontier = [root.id]
+        depth = {root.id: 0}
+        index = 0
+        while index < len(frontier):
+            current = frontier[index]
+            index += 1
+            if depth[current] >= MAX_TREE_DEPTH:
+                continue
+            for child_id in kids.get(current, []):
+                if child_id in seen:
+                    continue
+                seen.add(child_id)
+                ordered.append(by_id[child_id])
+                depth[child_id] = depth[current] + 1
+                frontier.append(child_id)
+        return ordered
+
     async def find_root_cause(self, task_id: int) -> Optional[TaskDTO]:
         """Верхний упавший предок: падение ребёнка — симптом, а не новый инцидент."""
         blocked_by: Optional[TaskDTO] = None

@@ -14,6 +14,7 @@ from src.keyboards import (
     cancel_fsm_kb,
     category_selection_kb,
     delete_confirm_kb,
+    impact_kb,
     incidents_kb,
     interval_selection_kb,
     main_menu_kb,
@@ -50,6 +51,11 @@ def _parse_int(value: Optional[str]) -> Optional[int]:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _parse_command_id(text: Optional[str]) -> Optional[int]:
+    parts = (text or "").split(maxsplit=2)
+    return _parse_int(parts[1]) if len(parts) >= 2 else None
 
 
 def _get_part(data: Optional[str], idx: int) -> Optional[str]:
@@ -256,6 +262,19 @@ def _walk_tree(
             _walk_tree(by_id, kids, seen, lines, child_id, depth + 1)
 
 
+def _join_tree_lines(lines: List[str]) -> List[str]:
+    body: List[str] = []
+    used = 0
+    for line in lines:
+        used += len(line) + 1
+        if used > TREE_CHAR_BUDGET:
+            break
+        body.append(line)
+    if len(body) < len(lines):
+        body.append(f"<i>… ещё {len(lines) - len(body)} узлов</i>")
+    return body
+
+
 def _render_tree_text(tasks: List[TaskDTO]) -> str:
     if not tasks:
         return (
@@ -274,20 +293,34 @@ def _render_tree_text(tasks: List[TaskDTO]) -> str:
         for task in loops:
             note = f" · предок #{task.parent_id} вне дерева"
             lines.append(_tree_line(task, "", note))
-    body: List[str] = []
-    used = 0
-    for line in lines:
-        used += len(line) + 1
-        if used > TREE_CHAR_BUDGET:
-            break
-        body.append(line)
-    if len(body) < len(lines):
-        body.append(f"<i>… ещё {len(lines) - len(body)} узлов</i>")
+    body = _join_tree_lines(lines)
     links = sum(
         1 for task in tasks if task.parent_id in by_id and task.parent_id != task.id
     )
     header = f"<b>Дерево мониторов</b> · узлов {len(tasks)} · связей {links}\n\n"
     return header + "\n".join(body)
+
+
+def _render_impact_text(root: TaskDTO, subtree: List[TaskDTO]) -> str:
+    by_id, kids, _ = _split_tree(subtree)
+    descendants = [task for task in subtree if task.id != root.id]
+    down = sum(task.status == "failed" for task in descendants)
+    up = sum(task.status == "completed" for task in descendants)
+    paused = sum(not task.enabled for task in descendants)
+    title = html.escape((root.title or "")[:32])
+    lines = [
+        f"<b>Воздействие #{root.id} {title}</b>",
+        f"· Корень: <code>{root.status.upper()}</code> · зависимых: {len(descendants)}",
+        f"· UP: {up} · DOWN: {down} · пауза: {paused}",
+    ]
+    if descendants:
+        tree_lines = [_tree_line(root, "")]
+        _walk_tree(by_id, kids, set(), tree_lines, root.id, 0)
+        lines.extend(["", *_join_tree_lines(tree_lines)])
+    else:
+        lines.append("· Зависимых сервисов нет — ветка не затрагивает другие узлы.")
+    lines.append(f"\n<code>/recheck {root.id}</code> — перепроверить всё поддерево")
+    return "\n".join(lines)
 
 
 async def _load_card_view(
@@ -515,6 +548,51 @@ async def cmd_tree(message: Message, repo: DatabaseRepository) -> None:
     )
 
 
+@router.message(Command("impact"))
+async def cmd_impact(message: Message, repo: DatabaseRepository) -> None:
+    task_id = _parse_command_id(message.text)
+    if task_id is None:
+        await message.answer(
+            "Формат: <code>/impact ID</code> — показать зависимые сервисы.",
+            parse_mode="HTML",
+        )
+        return
+    root = await repo.get_task_by_id(task_id, user_id=message.from_user.id)
+    if root is None:
+        await message.answer("Монитор не найден или нет доступа.")
+        return
+    subtree = await repo.get_task_subtree(task_id, message.from_user.id)
+    await message.answer(
+        _render_impact_text(root, subtree),
+        reply_markup=impact_kb(task_id),
+        parse_mode="HTML",
+    )
+
+
+@router.message(Command("recheck"))
+async def cmd_recheck(
+    message: Message, repo: DatabaseRepository, worker_pool: AsyncWorkerPool
+) -> None:
+    task_id = _parse_command_id(message.text)
+    if task_id is None:
+        await message.answer(
+            "Формат: <code>/recheck ID</code> — перепроверить узел и поддерево.",
+            parse_mode="HTML",
+        )
+        return
+    root = await repo.get_task_by_id(task_id, user_id=message.from_user.id)
+    if root is None:
+        await message.answer("Монитор не найден или нет доступа.")
+        return
+    queued = await worker_pool.run_task_subtree(task_id, message.from_user.id)
+    text = (
+        f"↻ Поддерево <b>#{task_id}</b>: в очередь <b>{queued}</b> узлов."
+        if queued
+        else "Нет активных узлов для перепроверки: все на паузе или уже в очереди."
+    )
+    await message.answer(text, reply_markup=impact_kb(task_id), parse_mode="HTML")
+
+
 @router.message(Command("status"))
 async def cmd_status(message: Message, repo: DatabaseRepository) -> None:
     tasks = await repo.get_user_tasks(message.from_user.id, limit=15)
@@ -614,6 +692,51 @@ async def cb_tree(call: CallbackQuery, repo: DatabaseRepository) -> None:
     tasks = await repo.get_user_tasks(call.from_user.id)
     await _safe_edit(call, _render_tree_text(tasks), main_menu_kb())
     await call.answer()
+
+
+@router.callback_query(F.data.startswith("task:impact:"))
+async def cb_task_impact(call: CallbackQuery, repo: DatabaseRepository) -> None:
+    task_id = _parse_int(_get_part(call.data, 2))
+    root = (
+        await repo.get_task_by_id(task_id, user_id=call.from_user.id)
+        if task_id is not None
+        else None
+    )
+    if root is None:
+        await call.answer("Монитор не найден или нет доступа", show_alert=True)
+        return
+    subtree = await repo.get_task_subtree(task_id, call.from_user.id)
+    await _safe_edit(call, _render_impact_text(root, subtree), impact_kb(task_id))
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("tree:recheck:"))
+async def cb_tree_recheck(
+    call: CallbackQuery,
+    repo: DatabaseRepository,
+    worker_pool: AsyncWorkerPool,
+) -> None:
+    task_id = _parse_int(_get_part(call.data, 2))
+    root = (
+        await repo.get_task_by_id(task_id, user_id=call.from_user.id)
+        if task_id is not None
+        else None
+    )
+    if root is None:
+        await call.answer("Монитор не найден или нет доступа", show_alert=True)
+        return
+    queued = await worker_pool.run_task_subtree(task_id, call.from_user.id)
+    if queued == 0:
+        await call.answer(
+            "Нет активных узлов: все на паузе или уже в очереди", show_alert=True
+        )
+        return
+    await _safe_edit(
+        call,
+        f"↻ Поддерево <b>#{task_id}</b>: в очередь <b>{queued}</b> узлов.",
+        impact_kb(task_id),
+    )
+    await call.answer(f"Запущено узлов: {queued}")
 
 
 @router.callback_query(F.data == "menu:run_all")
