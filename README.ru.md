@@ -22,7 +22,7 @@
 
 <p align="center"><img src="docs/screenshots/mobile.jpg" width="320" alt="tt_bot — мобильная версия"></p>
 
-## Возможности (v2.4)
+## Возможности (v2.5)
 
 - **Реальные HTTP/HTTPS, SSL и TCP-пробы (`src/probes.py`)**: проверка HTTP-кода, подстроки в теле (`expected_text`, до 64 КБ), срока действия TLS-сертификата (`ssl_min_days`) и TCP-портов.
 - **Anti-rebinding SSRF Guard (`_SafeResolver`)**: проверка IP внутри `aiohttp.TCPConnector` с `ttl_dns_cache=0` и `allow_redirects=False` (для intranet включается `ALLOW_PRIVATE_ENDPOINTS=true`).

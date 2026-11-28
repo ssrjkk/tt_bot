@@ -1,4 +1,4 @@
-# Architecture (v2.4)
+# Architecture (v2.5)
 
 Карта системы `tt_bot`. Исходный код: `src/`, хранилище: SQLite WAL (в Docker — volume `/data`).
 
@@ -32,7 +32,7 @@ MonitorScheduler (тик каждые SCHEDULER_TICK_SEC)
                                                                            ▼
                                                                    DatabaseRepository (src/database.py)
                                                                    • SQLite WAL + busy_timeout=5000
-                                                                   • Авто-миграция v1.x -> v2.4
+                                                                   • Авто-миграция v1.x -> v2.5
                                                                    • Дерево: tasks.parent_id, logs.root_task_id/suppressed
                                                                    • get_task_subtree(): BFS descendants с user_id/cycle/depth guard
                                                                    • Recovery cascade: root recovery -> direct children -> next level
