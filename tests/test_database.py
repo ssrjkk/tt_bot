@@ -260,6 +260,7 @@ async def test_schema_migration_from_v1(tmp_path):
         assert task.ssl_min_days == 14
         assert task.enabled is True
         assert task.parent_id is None
+        assert task.maintenance_until is None
 
         log = await repo.record_check_result(
             task_id=1,
@@ -388,6 +389,54 @@ async def test_task_children_are_direct_and_user_scoped(db_repo):
     assert next(task for task in children if task.id == paused).enabled is False
     assert await db_repo.get_task_children(foreign, 4204) == []
     assert await db_repo.get_task_children(99999, 4204) == []
+
+
+@pytest.mark.asyncio
+async def test_task_maintenance_window_is_subtree_scoped_and_inherited(db_repo):
+    await db_repo.upsert_user(UserDTO(id=4206, username="mnt", full_name="Mnt"))
+    await db_repo.upsert_user(UserDTO(id=4207, username="oth", full_name="Oth"))
+    root = await _mk(db_repo, 4206, "root")
+    child = await _mk(db_repo, 4206, "child")
+    leaf = await _mk(db_repo, 4206, "leaf")
+    other = await _mk(db_repo, 4206, "other")
+    cross = await _mk(db_repo, 4206, "cross")
+    foreign = await _mk(db_repo, 4207, "foreign")
+    await db_repo.set_task_parent(child, root, user_id=4206)
+    await db_repo.set_task_parent(leaf, child, user_id=4206)
+    await db_repo._db.execute(
+        "UPDATE tasks SET parent_id = ? WHERE id = ?", (foreign, cross)
+    )
+    await db_repo._db.execute(
+        "UPDATE tasks SET maintenance_until = ? WHERE id = ?",
+        ((datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(), foreign),
+    )
+    await db_repo._db.commit()
+
+    until = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
+    assert await db_repo.set_task_maintenance(root, 4206, until) == 3
+    assert await db_repo.get_active_maintenance_until(leaf, 4206) == until
+    assert await db_repo.get_active_maintenance_until(other, 4206) is None
+    assert await db_repo.get_active_maintenance_until(cross, 4206) is None
+    assert await db_repo.get_active_maintenance_until(root, 4207) is None
+    assert (await db_repo.get_task_by_id(foreign)).maintenance_until is not None
+
+    assert await db_repo.set_task_maintenance(root, 4206, None) == 3
+    assert await db_repo.get_active_maintenance_until(leaf, 4206) is None
+    assert await db_repo.set_task_maintenance(99999, 4206, until) == 0
+    assert await db_repo.get_active_maintenance_until(99999, 4206) is None
+
+    naive = (datetime.now(timezone.utc) + timedelta(minutes=5)).replace(tzinfo=None)
+    await db_repo.set_task_maintenance(root, 4206, naive.isoformat())
+    assert await db_repo.get_active_maintenance_until(root, 4206) is not None
+
+    expired = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    await db_repo.set_task_maintenance(root, 4206, expired)
+    assert await db_repo.get_active_maintenance_until(root, 4206) is None
+    await db_repo._db.execute(
+        "UPDATE tasks SET maintenance_until = 'not-a-date' WHERE id = ?", (root,)
+    )
+    await db_repo._db.commit()
+    assert await db_repo.get_active_maintenance_until(root, 4206) is None
 
 
 @pytest.mark.asyncio

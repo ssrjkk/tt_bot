@@ -1,5 +1,6 @@
 import inspect
 import re
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -16,6 +17,7 @@ from src.handlers import (
     _render_stats_text,
     _render_task_card,
     _render_tree_text,
+    _maintenance_until_text,
     _safe_edit,
     cb_create_start,
     cb_export_csv,
@@ -41,6 +43,7 @@ from src.handlers import (
     cb_task_view,
     cb_tasks_list,
     cb_tree,
+    cb_tree_maintenance,
     cb_tree_recheck,
     cmd_cancel,
     cmd_expect,
@@ -49,6 +52,7 @@ from src.handlers import (
     cmd_incidents,
     cmd_impact,
     cmd_link,
+    cmd_maintenance,
     cmd_quick_add,
     cmd_recheck,
     cmd_start,
@@ -759,6 +763,69 @@ async def test_impact_callbacks_render_and_queue_subtree(db_repo):
     await cb_tree_recheck(idle, db_repo, pool)
     idle.answer.assert_awaited_once_with(
         "Нет активных узлов: все на паузе или уже в очереди", show_alert=True
+    )
+
+
+def test_maintenance_until_text_rejects_empty_invalid_and_expired_values():
+    assert _maintenance_until_text(None) is None
+    assert _maintenance_until_text("not-a-date") is None
+    assert (
+        _maintenance_until_text(
+            (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+        )
+        is None
+    )
+    naive = (datetime.now(timezone.utc) + timedelta(minutes=5)).replace(tzinfo=None)
+    assert _maintenance_until_text(naive.isoformat()).endswith("UTC")
+
+
+@pytest.mark.asyncio
+async def test_maintenance_commands_and_callbacks_cover_the_subtree(db_repo):
+    await db_repo.upsert_user(UserDTO(id=3208, username="mnt", full_name="Mnt"))
+    await db_repo.upsert_user(UserDTO(id=3209, username="oth", full_name="Oth"))
+    root = await db_repo.create_task(_tree_task(3208, "Root", "https://r.example"))
+    child = await db_repo.create_task(_tree_task(3208, "Child", "https://c.example"))
+    await db_repo.set_task_parent(child, root, user_id=3208)
+
+    for text in ("/maintenance", f"/maintenance {root} 0", f"/maintenance {root} 1441"):
+        msg = _make_message(3208, text)
+        await cmd_maintenance(msg, db_repo)
+        assert "Формат:" in msg.answer.call_args[0][0]
+
+    msg = _make_message(3208, f"/maintenance {root} 30")
+    await cmd_maintenance(msg, db_repo)
+    rendered = msg.answer.call_args[0][0]
+    assert "включено до" in rendered and "обслуживание: 1" in rendered
+    child_dto = await db_repo.get_task_by_id(child)
+    assert child_dto.maintenance_until is not None
+    assert _maintenance_until_text(child_dto.maintenance_until) is not None
+    assert "Обслуживание до" in _render_task_card(child_dto)
+    assert "обслуживание" in _render_tree_text(await db_repo.get_user_tasks(3208))
+
+    call = _make_call(3208, f"tree:maintenance:{root}:0")
+    await cb_tree_maintenance(call, db_repo)
+    assert "снято" in call.message.edit_text.call_args[0][0]
+    assert (await db_repo.get_task_by_id(child)).maintenance_until is None
+
+    await cmd_maintenance(_make_message(3208, f"/maintenance {root} 30"), db_repo)
+    cleared = _make_message(3208, f"/maintenance {root} -")
+    await cmd_maintenance(cleared, db_repo)
+    assert "снято" in cleared.answer.call_args[0][0]
+
+    missing = _make_call(3208, "tree:maintenance:99999:30")
+    await cb_tree_maintenance(missing, db_repo)
+    missing.answer.assert_awaited_once_with(
+        "Монитор не найден или нет доступа", show_alert=True
+    )
+
+    foreign = _make_message(3209, f"/maintenance {root} 30")
+    await cmd_maintenance(foreign, db_repo)
+    assert "нет доступа" in foreign.answer.call_args[0][0]
+
+    invalid = _make_call(3208, f"tree:maintenance:{root}:15")
+    await cb_tree_maintenance(invalid, db_repo)
+    invalid.answer.assert_awaited_once_with(
+        "Некорректное окно обслуживания", show_alert=True
     )
 
 

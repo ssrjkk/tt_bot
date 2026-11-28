@@ -1,5 +1,6 @@
 import html
 import math
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from aiogram import F, Router
@@ -85,6 +86,20 @@ def _format_interval(sec: int) -> str:
     return f"каждые {sec // 60} мин"
 
 
+def _maintenance_until_text(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+    try:
+        until = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=timezone.utc)
+    if until <= datetime.now(timezone.utc):
+        return None
+    return until.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
 def _build_uptime_bar(logs: List[ExecutionLogDTO]) -> str:
     if not logs:
         return "□ нет проверок"
@@ -160,6 +175,9 @@ def _render_task_card(
             f"· Зависит от: <b>#{task.parent_id}</b> · "
             f"<code>/link {task.id} -</code> сбрасывает"
         )
+    maintenance = _maintenance_until_text(task.maintenance_until)
+    if maintenance:
+        lines.append(f"· Обслуживание до: <code>{maintenance}</code>")
     if task.expected_text:
         lines.append(f"· Тело: содержит <code>{html.escape(task.expected_text)}</code>")
     if task_stats and task_stats["checks_24h"] > 0:
@@ -232,10 +250,13 @@ def _split_tree(tasks: List[TaskDTO]) -> tuple[dict, dict, list]:
 def _tree_line(task: TaskDTO, branch: str, note: str = "") -> str:
     mark = TREE_MARKS.get(task.status, "—")
     pause = " · пауза" if not task.enabled else ""
+    maintenance = (
+        " · обслуживание" if _maintenance_until_text(task.maintenance_until) else ""
+    )
     title = html.escape((task.title or "")[:32])
     return (
         f"{branch}{mark} <b>#{task.id}</b> {title} "
-        f"<code>{task.status.upper()}</code>{pause}{note}"
+        f"<code>{task.status.upper()}</code>{pause}{maintenance}{note}"
     )
 
 
@@ -307,11 +328,15 @@ def _render_impact_text(root: TaskDTO, subtree: List[TaskDTO]) -> str:
     down = sum(task.status == "failed" for task in descendants)
     up = sum(task.status == "completed" for task in descendants)
     paused = sum(not task.enabled for task in descendants)
+    maintenance = sum(
+        _maintenance_until_text(task.maintenance_until) is not None
+        for task in descendants
+    )
     title = html.escape((root.title or "")[:32])
     lines = [
         f"<b>Воздействие #{root.id} {title}</b>",
         f"· Корень: <code>{root.status.upper()}</code> · зависимых: {len(descendants)}",
-        f"· UP: {up} · DOWN: {down} · пауза: {paused}",
+        f"· UP: {up} · DOWN: {down} · пауза: {paused} · обслуживание: {maintenance}",
     ]
     if descendants:
         tree_lines = [_tree_line(root, "")]
@@ -593,6 +618,60 @@ async def cmd_recheck(
     await message.answer(text, reply_markup=impact_kb(task_id), parse_mode="HTML")
 
 
+async def _maintenance_view(
+    repo: DatabaseRepository, user_id: int, task_id: int, minutes: int
+) -> Optional[str]:
+    root = await repo.get_task_by_id(task_id, user_id=user_id)
+    if root is None:
+        return None
+    until = (
+        (datetime.now(timezone.utc) + timedelta(minutes=minutes)).isoformat()
+        if minutes
+        else None
+    )
+    count = await repo.set_task_maintenance(task_id, user_id, until)
+    if count == 0:
+        return None
+    subtree = await repo.get_task_subtree(task_id, user_id)
+    action = (
+        f"снято с <b>{count}</b> узлов"
+        if until is None
+        else f"включено до <code>{_maintenance_until_text(until)}</code> "
+        f"на <b>{count}</b> узлах"
+    )
+    return f"✓ Обслуживание: {action}.\n\n" + _render_impact_text(subtree[0], subtree)
+
+
+@router.message(Command("maintenance"))
+async def cmd_maintenance(message: Message, repo: DatabaseRepository) -> None:
+    parts = (message.text or "").split(maxsplit=2)
+    task_id = _parse_int(parts[1]) if len(parts) >= 2 else None
+    raw_minutes = parts[2].strip() if len(parts) >= 3 else ""
+    if raw_minutes == "-":
+        minutes = 0
+    else:
+        try:
+            minutes = int(raw_minutes)
+        except ValueError:
+            minutes = -1
+    if (
+        task_id is None
+        or not 0 <= minutes <= 1440
+        or (minutes == 0 and raw_minutes != "-")
+    ):
+        await message.answer(
+            "Формат: <code>/maintenance ID 30</code> — окно на 30 минут.\n"
+            "Снятие: <code>/maintenance ID -</code>. Диапазон: 1..1440 минут.",
+            parse_mode="HTML",
+        )
+        return
+    text = await _maintenance_view(repo, message.from_user.id, task_id, minutes)
+    if text is None:
+        await message.answer("Монитор не найден или нет доступа.")
+        return
+    await message.answer(text, reply_markup=impact_kb(task_id), parse_mode="HTML")
+
+
 @router.message(Command("status"))
 async def cmd_status(message: Message, repo: DatabaseRepository) -> None:
     tasks = await repo.get_user_tasks(message.from_user.id, limit=15)
@@ -737,6 +816,21 @@ async def cb_tree_recheck(
         impact_kb(task_id),
     )
     await call.answer(f"Запущено узлов: {queued}")
+
+
+@router.callback_query(F.data.startswith("tree:maintenance:"))
+async def cb_tree_maintenance(call: CallbackQuery, repo: DatabaseRepository) -> None:
+    task_id = _parse_int(_get_part(call.data, 2))
+    minutes = _parse_int(_get_part(call.data, 3))
+    if task_id is None or minutes not in (0, 30):
+        await call.answer("Некорректное окно обслуживания", show_alert=True)
+        return
+    text = await _maintenance_view(repo, call.from_user.id, task_id, minutes)
+    if text is None:
+        await call.answer("Монитор не найден или нет доступа", show_alert=True)
+        return
+    await _safe_edit(call, text, impact_kb(task_id))
+    await call.answer("Обслуживание обновлено")
 
 
 @router.callback_query(F.data == "menu:run_all")
