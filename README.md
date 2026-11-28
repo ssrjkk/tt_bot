@@ -21,8 +21,8 @@ The full Russian documentation is in [README.ru.md](README.ru.md).
 - Background scheduler and bulk incident actions.
 - Monitor dependency tree: `/link` wires services together, `/tree` renders it, `/impact ID`
   shows the dependent blast radius, and `/recheck ID` queues the whole subtree. `/maintenance ID 30`
-  opens a 30-minute alert-silence window for the node and all descendants while probes keep
-  running. A failure below a failed ancestor is stored as an attributed symptom (`suppressed`,
+  opens a 30-minute alert-silence window for the node and all descendants via inheritance
+  while probes keep running; child-specific windows remain independent. A failure below a failed ancestor is stored as an attributed symptom (`suppressed`,
   `root_task_id`) instead of firing its own alert. When the top failed root recovers, its direct
   children are rechecked automatically; each recovered child continues the wave one level down.
 - Probe writes are serialized and single-flight; incident/recovery delivery uses durable

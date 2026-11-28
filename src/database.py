@@ -514,12 +514,11 @@ class DatabaseRepository:
             return 0
         now = datetime.now(timezone.utc).isoformat()
         try:
-            for task in subtree:
-                await self._db.execute(
-                    "UPDATE tasks SET maintenance_until = ?, updated_at = ? "
-                    "WHERE id = ? AND user_id = ?",
-                    (until, now, task.id, user_id),
-                )
+            await self._db.execute(
+                "UPDATE tasks SET maintenance_until = ?, updated_at = ? "
+                "WHERE id = ? AND user_id = ?",
+                (until, now, task_id, user_id),
+            )
             await self._db.commit()
         except Exception:
             await self._db.rollback()

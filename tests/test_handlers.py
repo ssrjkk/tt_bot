@@ -17,6 +17,7 @@ from src.handlers import (
     _render_stats_text,
     _render_task_card,
     _render_tree_text,
+    _load_card_view,
     _maintenance_until_text,
     _safe_edit,
     cb_create_start,
@@ -131,6 +132,9 @@ async def test_commands_start_add_status_incidents_stats_export(
 
     await cmd_help(msg)
     assert "/add" in msg.answer.call_args[0][0]
+    assert "/impact" in msg.answer.call_args[0][0]
+    assert "/recheck" in msg.answer.call_args[0][0]
+    assert "/maintenance" in msg.answer.call_args[0][0]
 
     await cmd_status(msg, db_repo)
     assert "нет мониторов" in msg.answer.call_args[0][0]
@@ -183,6 +187,9 @@ async def test_fsm_creation_flow_and_validation(db_repo):
     assert "текстовое" in bad_title.answer.call_args[0][0]
 
     await fsm_process_title(_make_message(3002, text="<b>API</b>"), state)
+    invalid_category = _make_call(3002, "cat:unknown")
+    await fsm_process_category(invalid_category, state)
+    assert invalid_category.answer.call_args.kwargs.get("show_alert") is True
     await fsm_process_category(_make_call(3002, "cat:backend"), state)
     await fsm_process_endpoint(_make_message(3002, text="bad space"), state)
     await fsm_process_endpoint(
@@ -815,9 +822,11 @@ async def test_maintenance_commands_and_callbacks_cover_the_subtree(db_repo):
     rendered = msg.answer.call_args[0][0]
     assert "включено до" in rendered and "обслуживание: 1" in rendered
     child_dto = await db_repo.get_task_by_id(child)
-    assert child_dto.maintenance_until is not None
-    assert _maintenance_until_text(child_dto.maintenance_until) is not None
-    assert "Обслуживание до" in _render_task_card(child_dto)
+    assert child_dto.maintenance_until is None
+    effective = await db_repo.get_active_maintenance_until(child, 3208)
+    assert _maintenance_until_text(effective) is not None
+    card, _, _ = await _load_card_view(db_repo, child, 3208)
+    assert "Обслуживание до" in _render_task_card(card)
     assert "обслуживание" in _render_tree_text(await db_repo.get_user_tasks(3208))
 
     call = _make_call(3208, f"tree:maintenance:{root}:0")

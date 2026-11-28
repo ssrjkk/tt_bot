@@ -439,12 +439,22 @@ async def test_task_maintenance_window_is_subtree_scoped_and_inherited(db_repo):
     until = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
     assert await db_repo.set_task_maintenance(root, 4206, until) == 3
     assert await db_repo.get_active_maintenance_until(leaf, 4206) == until
+    assert (await db_repo.get_task_by_id(child)).maintenance_until is None
     assert await db_repo.get_active_maintenance_until(other, 4206) is None
     assert await db_repo.get_active_maintenance_until(cross, 4206) is None
     assert await db_repo.get_active_maintenance_until(root, 4207) is None
     assert (await db_repo.get_task_by_id(foreign)).maintenance_until is not None
 
+    child_until = (datetime.now(timezone.utc) + timedelta(minutes=60)).isoformat()
+    await db_repo.set_task_maintenance(child, 4206, child_until)
+    parent_until = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
+    await db_repo.set_task_maintenance(root, 4206, parent_until)
+    assert await db_repo.get_active_maintenance_until(child, 4206) == child_until
+    assert (await db_repo.get_task_by_id(child)).maintenance_until == child_until
     assert await db_repo.set_task_maintenance(root, 4206, None) == 3
+    assert await db_repo.get_active_maintenance_until(child, 4206) == child_until
+    assert await db_repo.get_active_maintenance_until(leaf, 4206) == child_until
+    await db_repo.set_task_maintenance(child, 4206, None)
     assert await db_repo.get_active_maintenance_until(leaf, 4206) is None
     assert await db_repo.set_task_maintenance(99999, 4206, until) == 0
     assert await db_repo.get_active_maintenance_until(99999, 4206) is None

@@ -4,8 +4,10 @@ import json
 import re
 import socket
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from email.utils import formatdate
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from aiohttp import web
@@ -122,43 +124,84 @@ def test_recovery_cascade_is_documented():
     )
 
 
-@pytest.mark.asyncio
-async def test_verify_ssl_reports_unavailable_expired_and_skipped(monkeypatch):
+def test_verify_ssl_reports_unavailable_expired_and_skipped():
     prober = EndpointProber(timeout_sec=1.0, allow_private=True)
-
-    async def unavailable(_host, _ip, _port):
-        return None, "ValueError: unsupported locale for directory format"
-
-    monkeypatch.setattr(prober, "_inspect_ssl_days", unavailable)
-    ok, days, details = await prober._verify_ssl(
-        "https", "h.example", "1.2.3.4", 443, 7, "HTTP 200 OK"
-    )
-    assert ok is True
+    ok, days, details = prober._verify_ssl("https", None, 7, "HTTP 200 OK")
+    assert ok is False
     assert days is None
     assert "срок SSL недоступен" in details
-    assert "unsupported locale" in details
 
-    async def expiring(_host, _ip, _port):
-        return 3, None
+    class Cert:
+        def getpeercert(self):
+            expiry = datetime.now(timezone.utc) + timedelta(days=3)
+            return {"notAfter": formatdate(expiry.timestamp(), usegmt=True)}
 
-    monkeypatch.setattr(prober, "_inspect_ssl_days", expiring)
-    ok_exp, days_exp, details_exp = await prober._verify_ssl(
-        "https", "h.example", "1.2.3.4", 443, 7, "HTTP 200 OK"
+    ok_exp, days_exp, details_exp = prober._verify_ssl(
+        "https", Cert(), 7, "HTTP 200 OK"
     )
     assert ok_exp is False
-    assert days_exp == 3
-    assert "SSL истекает через 3 дн." in details_exp
+    assert days_exp in {2, 3}
+    assert f"SSL истекает через {days_exp} дн." in details_exp
+    assert prober._verify_ssl("http", None, 7, "HTTP 200 OK") == (
+        True,
+        None,
+        "HTTP 200 OK",
+    )
+    assert prober._verify_ssl("https", None, 0, "HTTP 200 OK") == (
+        True,
+        None,
+        "HTTP 200 OK",
+    )
 
-    async def must_not_run(*_args):
-        raise AssertionError("TLS must not be inspected for this scheme")
 
-    monkeypatch.setattr(prober, "_inspect_ssl_days", must_not_run)
-    assert await prober._verify_ssl(
-        "http", "h.example", "1.2.3.4", 80, 7, "HTTP 200 OK"
-    ) == (True, None, "HTTP 200 OK")
-    assert await prober._verify_ssl(
-        "https", "h.example", "1.2.3.4", 443, 0, "HTTP 200 OK"
-    ) == (True, None, "HTTP 200 OK")
+@pytest.mark.asyncio
+async def test_http_probe_uses_the_real_connection_certificate(monkeypatch):
+    expiry = datetime.now(timezone.utc) + timedelta(days=30)
+    cert = SimpleNamespace(
+        getpeercert=lambda: {"notAfter": formatdate(expiry.timestamp(), usegmt=True)}
+    )
+    transport = SimpleNamespace(get_extra_info=lambda _name: cert)
+    response = SimpleNamespace(
+        status=200,
+        reason="OK",
+        connection=SimpleNamespace(transport=transport),
+        content=SimpleNamespace(read=lambda _limit: asyncio.sleep(0, result=b"")),
+    )
+
+    class Response:
+        async def __aenter__(self):
+            return response
+
+        async def __aexit__(self, *_args):
+            return False
+
+    class Session:
+        def get(self, _url, allow_redirects):
+            assert allow_redirects is False
+            return Response()
+
+    prober = EndpointProber(timeout_sec=1.0, allow_private=True)
+
+    async def get_session():
+        return Session()
+
+    async def forbidden(*_args):
+        raise AssertionError("second TLS handshake must not run")
+
+    monkeypatch.setattr(prober, "_get_session", get_session)
+    monkeypatch.setattr(prober, "_inspect_ssl_days", forbidden)
+    result = await prober._probe_http(
+        "https://h.example/health",
+        "https",
+        "h.example",
+        "1.2.3.4",
+        443,
+        200,
+        "",
+        7,
+    )
+    assert result.ok is True
+    assert result.ssl_days_left in {29, 30}
 
 
 @pytest.mark.asyncio

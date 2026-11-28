@@ -174,6 +174,17 @@ class EndpointProber:
         await writer.wait_closed()
         return ProbeResult(ok=True, details=f"TCP OK ({host}:{port})")
 
+    @staticmethod
+    def _ssl_days_from_object(ssl_obj: Any) -> tuple[Optional[int], Optional[str]]:
+        try:
+            cert = ssl_obj.getpeercert() if ssl_obj else None
+            not_after = cert.get("notAfter") if cert else None
+            if not not_after:
+                return None, "нет поля notAfter в сертификате"
+            return parse_cert_days_left(not_after), None
+        except Exception as exc:
+            return None, f"{type(exc).__name__}: {exc}"
+
     async def _inspect_ssl_days(
         self, host: str, resolved_ip: str, port: int
     ) -> tuple[Optional[int], Optional[str]]:
@@ -186,12 +197,7 @@ class EndpointProber:
                 timeout=min(5.0, self.timeout_sec),
             )
             try:
-                ssl_obj = writer.get_extra_info("ssl_object")
-                cert = ssl_obj.getpeercert() if ssl_obj else None
-                not_after = cert.get("notAfter") if cert else None
-                if not not_after:
-                    return None, "нет поля notAfter в сертификате"
-                return parse_cert_days_left(not_after), None
+                return self._ssl_days_from_object(writer.get_extra_info("ssl_object"))
             finally:
                 writer.close()
                 await writer.wait_closed()
@@ -215,20 +221,18 @@ class EndpointProber:
             return True, details
         return False, f"{details} (не найдена строка «{expected_text[:30]}»)"
 
-    async def _verify_ssl(
-        self,
+    @staticmethod
+    def _verify_ssl(
         scheme: str,
-        host: str,
-        resolved_ip: str,
-        port: int,
+        ssl_obj: Any,
         ssl_min_days: int,
         details: str,
     ) -> tuple[bool, Optional[int], str]:
         if scheme != "https" or ssl_min_days <= 0:
             return True, None, details
-        ssl_days, ssl_error = await self._inspect_ssl_days(host, resolved_ip, port)
+        ssl_days, ssl_error = EndpointProber._ssl_days_from_object(ssl_obj)
         if ssl_days is None:
-            return True, None, f"{details} · срок SSL недоступен: {ssl_error}"
+            return False, None, f"{details} · срок SSL недоступен: {ssl_error}"
         if ssl_days < ssl_min_days:
             return False, ssl_days, f"{details} · SSL истекает через {ssl_days} дн."
         return True, ssl_days, details
@@ -251,11 +255,15 @@ class EndpointProber:
             details = f"HTTP {status} {resp.reason or ''}".strip()
             if ok:
                 ok, details = await self._verify_body(resp, expected_text, details)
+            ssl_obj = None
+            if scheme == "https" and resp.connection is not None:
+                transport = resp.connection.transport
+                ssl_obj = transport.get_extra_info("ssl_object") if transport else None
 
         ssl_days: Optional[int] = None
         if ok:
-            ok, ssl_days, details = await self._verify_ssl(
-                scheme, host, resolved_ip, port, ssl_min_days, details
+            ok, ssl_days, details = self._verify_ssl(
+                scheme, ssl_obj, ssl_min_days, details
             )
 
         return ProbeResult(

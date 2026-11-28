@@ -81,8 +81,9 @@ MonitorScheduler (тик каждые SCHEDULER_TICK_SEC)
 - Incident/recovery state хранится в `incident_active` и `pending_alert`, а не выводится из
   равенства `consecutive_failures == threshold`: suppressed crossing не теряется, ошибка
   отправки оставляет уведомление pending, а следующая успешная проба повторяет доставку.
-- `/maintenance ID MINUTES|-` пишет `maintenance_until` всему поддереву того же `user_id`.
-  Активное окно наследуется от предков, подавляет incident/recovery уведомления, но не
-  останавливает пробы; просроченное или нечитаемое значение не глушит алерты.
+- `/maintenance ID MINUTES|-` пишет `maintenance_until` только указанному корню; окно
+  наследуется предками поддерева, поэтому независимые окна детей не затираются. Активное
+  окно подавляет incident/recovery уведомления, но не останавливает пробы; просроченное
+  или нечитаемое значение не глушит алерты. Card/tree/impact используют эффективное окно.
 - `ThrottleMiddleware` защищает бота от флуда нажатиями.
 - Все тесты проходят строго оффлайн (`--allow-hosts=127.0.0.1,::1 --allow-unix-socket`).
