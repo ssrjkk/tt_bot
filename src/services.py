@@ -45,6 +45,7 @@ class AsyncWorkerPool:
         self.queue: asyncio.Queue[int] = asyncio.Queue()
         self._workers: list[asyncio.Task[None]] = []
         self._in_flight: set[int] = set()
+        self._runs: dict[int, asyncio.Task[Optional[ExecutionLogDTO]]] = {}
         self._running = False
         self._prober = prober or EndpointProber()
         self.probe_func = probe_func
@@ -69,6 +70,12 @@ class AsyncWorkerPool:
             await asyncio.gather(*self._workers, return_exceptions=True)
         self._workers.clear()
         self._in_flight.clear()
+        runs = list(self._runs.values())
+        for run in runs:
+            run.cancel()
+        if runs:
+            await asyncio.gather(*runs, return_exceptions=True)
+        self._runs.clear()
 
     async def enqueue_task(self, task_id: int) -> bool:
         if task_id in self._in_flight:
@@ -128,7 +135,41 @@ class AsyncWorkerPool:
             logger.exception("Probe crashed for task #%s", task.id)
             return ProbeResult(ok=False, details=f"Внутренняя ошибка проверки: {exc}")
 
+    @staticmethod
+    def _next_probe_state(
+        task: TaskDTO, ok: bool, new_failures: int, blocked_by_root: bool
+    ) -> tuple[bool, Optional[str], bool]:
+        threshold_reached = new_failures >= max(1, task.alert_threshold)
+        if ok:
+            pending = (
+                (None if blocked_by_root else "recovery")
+                if (task.incident_active or task.pending_alert == "incident")
+                else task.pending_alert
+            )
+            return False, pending, task.incident_active or task.cascade_pending
+        pending = None if task.pending_alert == "recovery" else task.pending_alert
+        if threshold_reached and not task.incident_active:
+            pending = "incident"
+        return task.incident_active or threshold_reached, pending, task.cascade_pending
+
     async def execute_task_immediately(
+        self, task_id: int, user_id: Optional[int] = None
+    ) -> Optional[ExecutionLogDTO]:
+        running = self._runs.get(task_id)
+        if running is not None:
+            return await asyncio.shield(running)
+        run = asyncio.create_task(self._execute_task_immediately(task_id, user_id))
+        self._runs[task_id] = run
+        run.add_done_callback(
+            lambda finished: (
+                self._runs.pop(task_id, None)
+                if self._runs.get(task_id) is finished
+                else None
+            )
+        )
+        return await asyncio.shield(run)
+
+    async def _execute_task_immediately(
         self, task_id: int, user_id: Optional[int] = None
     ) -> Optional[ExecutionLogDTO]:
         task = await self.repo.get_task_by_id(task_id, user_id=user_id)
@@ -143,9 +184,15 @@ class AsyncWorkerPool:
 
         final_status = "completed" if result.ok else "failed"
         new_failures = 0 if result.ok else prev_failures + 1
+        threshold_reached = new_failures >= max(1, task.alert_threshold)
+        was_incident = task.incident_active
+        previous_cascade = task.cascade_pending
 
         root = await self.repo.find_root_cause(task_id)
-        alert_event = self._alert_event(task, prev_failures, new_failures)
+        incident_active, pending_alert, cascade_pending = self._next_probe_state(
+            task, result.ok, new_failures, root is not None
+        )
+        suppressed = bool(root and (was_incident or threshold_reached or pending_alert))
         try:
             log_dto = await self.repo.record_check_result(
                 task_id=task_id,
@@ -155,8 +202,11 @@ class AsyncWorkerPool:
                 status_code=result.status_code,
                 consecutive_failures=new_failures,
                 ssl_days_left=result.ssl_days_left,
-                suppressed=bool(alert_event is not None and root),
+                suppressed=suppressed,
                 root_task_id=root.id if root else None,
+                incident_active=incident_active,
+                pending_alert=pending_alert,
+                cascade_pending=cascade_pending,
             )
         except Exception:
             logger.exception("Не удалось сохранить результат проверки #%s", task_id)
@@ -168,10 +218,16 @@ class AsyncWorkerPool:
             logger.info("Монитор #%s удалён во время проверки", task_id)
             return None
 
-        await self._maybe_notify(task, log_dto, prev_failures, new_failures)
-        if alert_event is True and not log_dto.suppressed:
+        task.incident_active = incident_active
+        task.pending_alert = pending_alert
+        task.cascade_pending = cascade_pending
+        await self._maybe_notify(task, log_dto)
+        cascade_due = result.ok and root is None and (was_incident or previous_cascade)
+        if cascade_due:
             try:
                 await self.run_task_children(task_id, task.user_id)
+                await self.repo.set_task_cascade_pending(task_id, task.user_id, False)
+                task.cascade_pending = False
             except Exception:
                 logger.exception(
                     "Failed to queue recovery cascade for task #%s", task_id
@@ -194,13 +250,13 @@ class AsyncWorkerPool:
         self,
         task: TaskDTO,
         log_dto: ExecutionLogDTO,
-        prev_failures: int,
-        new_failures: int,
     ) -> None:
-        if not self.alert_callback or log_dto.suppressed:
-            return
-        event = self._alert_event(task, prev_failures, new_failures)
-        if event is None:
+        pending = task.pending_alert
+        if (
+            not self.alert_callback
+            or log_dto.suppressed
+            or pending not in {"incident", "recovery"}
+        ):
             return
         try:
             maintenance_until = await self.repo.get_active_maintenance_until(
@@ -212,9 +268,16 @@ class AsyncWorkerPool:
         if maintenance_until:
             return
         try:
-            await self.alert_callback(task, log_dto, event)
+            await self.alert_callback(task, log_dto, pending == "recovery")
         except Exception:
             logger.exception("Failed to send alert for task #%s", task.id)
+            return
+        try:
+            await self.repo.clear_pending_alert(task.id, task.user_id, pending)
+        except Exception:
+            logger.exception("Failed to clear pending alert for task #%s", task.id)
+            return
+        task.pending_alert = None
 
     async def _worker_loop(self, worker_idx: int) -> None:
         while self._running or not self.queue.empty():

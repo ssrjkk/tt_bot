@@ -25,6 +25,9 @@ The full Russian documentation is in [README.ru.md](README.ru.md).
   running. A failure below a failed ancestor is stored as an attributed symptom (`suppressed`,
   `root_task_id`) instead of firing its own alert. When the top failed root recovers, its direct
   children are rechecked automatically; each recovered child continues the wave one level down.
+- Probe writes are serialized and single-flight; incident/recovery delivery uses durable
+  pending state, so suppressed edges and Telegram failures are retried without duplicate
+  concurrent probes.
 - Per-user Telegram isolation, anti-flood middleware and sanitized CSV export.
 - SQLite WAL history, automatic migrations and structured JSON logs.
 - Per-monitor SLA, P50/P95 latency and threshold alerts.
