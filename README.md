@@ -22,7 +22,8 @@ The full Russian documentation is in [README.ru.md](README.ru.md).
 - Monitor dependency tree: `/link` wires services together, `/tree` renders it, `/impact ID`
   shows the dependent blast radius, and `/recheck ID` queues the whole subtree. A failure
   below a failed ancestor is stored as an attributed symptom (`suppressed`, `root_task_id`)
-  instead of firing its own alert.
+  instead of firing its own alert. When the top failed root recovers, its direct children
+  are rechecked automatically; each recovered child continues the wave one level down.
 - Per-user Telegram isolation, anti-flood middleware and sanitized CSV export.
 - SQLite WAL history, automatic migrations and structured JSON logs.
 - Per-monitor SLA, P50/P95 latency and threshold alerts.

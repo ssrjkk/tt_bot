@@ -104,6 +104,15 @@ class AsyncWorkerPool:
                     queued += 1
         return queued
 
+    async def run_task_children(self, task_id: int, user_id: int) -> int:
+        tasks = await self.repo.get_task_children(task_id, user_id)
+        queued = 0
+        for task in tasks:
+            if task.enabled and task.id is not None:
+                if await self.enqueue_task(task.id):
+                    queued += 1
+        return queued
+
     async def _run_probe(self, task: TaskDTO) -> ProbeResult:
         try:
             if self.probe_func is not None:
@@ -160,6 +169,13 @@ class AsyncWorkerPool:
             return None
 
         await self._maybe_notify(task, log_dto, prev_failures, new_failures)
+        if alert_event is True and not log_dto.suppressed:
+            try:
+                await self.run_task_children(task_id, task.user_id)
+            except Exception:
+                logger.exception(
+                    "Failed to queue recovery cascade for task #%s", task_id
+                )
         return log_dto
 
     @staticmethod

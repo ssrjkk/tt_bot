@@ -680,7 +680,7 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
           </h1>
           <p class="lead">
             <code>tt_bot</code> — self-hosted бот для <span class="hl">реальных HTTP/HTTPS, SSL и TCP-проверок</span>.
-            Однострочное добавление <code>/add</code>, лента <code>/incidents</code> с ретраем упавших, дерево зависимостей <code>/link</code> + <code>/tree</code>, карта воздействия <code>/impact</code> и перепроверка поддерева <code>/recheck</code>, где падение под мёртвым предком — симптом, а не десятый алерт, шкала <code>██░██</code>, anti-rebinding SSRF guard, <code>ThrottleMiddleware</code> и экспорт CSV без SaaS-подписок.
+            Однострочное добавление <code>/add</code>, лента <code>/incidents</code> с ретраем упавших, дерево зависимостей <code>/link</code> + <code>/tree</code>, карта воздействия <code>/impact</code> и перепроверка поддерева <code>/recheck</code>, волна восстановления от корня к детям, где падение под мёртвым предком — симптом, а не десятый алерт, шкала <code>██░██</code>, anti-rebinding SSRF guard, <code>ThrottleMiddleware</code> и экспорт CSV без SaaS-подписок.
           </p>
           <div class="cta-row">
             <a class="btn btn-paper" href="https://github.com/ssrjkk/tt_bot">
@@ -709,6 +709,7 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
             <li><code>/add</code>, <code>/incidents</code>, <code>Ретрай упавших</code></li>
             <li><code>/link</code> + <code>/tree</code>: алерт у верхнего упавшего предка</li>
             <li><code>/impact</code> — карта воздействия, <code>/recheck</code> — всё поддерево</li>
+            <li>Восстановление корня запускает волну детей</li>
             <li>SLA 24ч на карточке + порог алертов 1..3</li>
             <li><code>ThrottleMiddleware</code> + JSON-логи</li>
             <li>IDOR + HTML + CSV + fallback без тупиков</li>
@@ -1064,7 +1065,7 @@ docker compose up -d --build</pre>
     router: '<code>src/handlers.py + src/middlewares.py</code> — <code>ThrottleMiddleware</code> гасит спам-клики (0.4с), команды <code>/add</code>, <code>/status</code>, <code>/incidents</code>, <code>/link</code>, <code>/tree</code>, <code>/impact</code>, <code>/recheck</code> и все callback-и изолированы по <code>user_id</code>, а неизвестные URL получают мгновенную подсказку вместо молчания.',
     pool: '<code>src/services.py → AsyncWorkerPool</code> — дедупликация очереди <code>_in_flight</code>, параллельный запуск <code>Проверить все</code> и <code>Перепроверить упавшие</code>, изоляция падений пробника и <code>stop(drain_timeout=10)</code>.',
     prober: '<code>src/probes.py → EndpointProber</code> — <code>_SafeResolver</code> блокирует приватные IP и DNS rebinding (<code>ttl_dns_cache=0</code>), проверяет HTTP-код, подстроку ответа (до 64 КБ), срок SSL-сертификата и TCP-порты.',
-    db: '<code>src/database.py → DatabaseRepository</code> — SQLite WAL + <code>busy_timeout=5000</code>, авто-миграция схемы v1 → v2.4, дерево <code>tasks.parent_id</code> с атрибуцией <code>logs.root_task_id/suppressed</code> и BFS-картой воздействия <code>/impact</code>, per-monitor SLA 24ч, история 10 проверок (<code>██░██</code>) и P95.',
+    db: '<code>src/database.py → DatabaseRepository</code> — SQLite WAL + <code>busy_timeout=5000</code>, авто-миграция схемы v1 → v2.4, дерево <code>tasks.parent_id</code> с атрибуцией <code>logs.root_task_id/suppressed</code> и BFS-картой воздействия <code>/impact</code>, каскадом восстановления от корня к детям, per-monitor SLA 24ч, история 10 проверок (<code>██░██</code>) и P95.',
     alerts: '<code>src/services.py → MonitorScheduler + src/main.py</code> — авто-опрос каждые 1/5/15 мин, настраиваемый порог алертов (1..3 ошибки) в карточке и уведомление о восстановлении.'
   };
   const sketchNote = document.getElementById("sketch-note");

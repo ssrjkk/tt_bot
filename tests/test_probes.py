@@ -111,6 +111,15 @@ def test_subtree_ops_commands_are_documented():
     assert "перепроверка поддерева <code>/recheck</code>" in landing
 
 
+def test_recovery_cascade_is_documented():
+    root = Path(__file__).resolve().parents[1]
+    assert "continues the wave" in (root / "README.md").read_text(encoding="utf-8")
+    assert "продолжает волну" in (root / "README.ru.md").read_text(encoding="utf-8")
+    assert "волна восстановления" in (root / "docs" / "index.html").read_text(
+        encoding="utf-8"
+    )
+
+
 @pytest.mark.asyncio
 async def test_verify_ssl_reports_unavailable_expired_and_skipped(monkeypatch):
     prober = EndpointProber(timeout_sec=1.0, allow_private=True)
