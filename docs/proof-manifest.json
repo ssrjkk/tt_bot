@@ -1,0 +1,35 @@
+{
+  "comment": "Бинарные витрины рендерятся из текста по соседству. Пиксели гейтом не прочитать, поэтому манифест хранит git-blob хэш источника, из которого файл был отрендерен: правка HTML без перерендера ломает test_binary_proof_assets_match_their_text_sources. Рендер делает headless Chromium по CDP (тот же движок, что отдаёт страницы GitHub Pages), снимок — после document.fonts.ready.",
+  "assets": [
+    {
+      "file": "docs/og-card.png",
+      "source": "docs/og-card.html",
+      "render": "headless chromium via CDP viewport 1200x630 scale 1 png",
+      "source_blob": "5d726a8ab938df53eeea1572e48379d3ed36a3ec"
+    },
+    {
+      "file": "docs/screenshots/home.jpg",
+      "source": "docs/index.html",
+      "render": "headless chromium via CDP viewport 1440x900 scale 1 jpeg quality 85",
+      "source_blob": "32d93ca4532bdac6f3f650085353a30bd85c514c"
+    },
+    {
+      "file": "docs/screenshots/content.jpg",
+      "source": "docs/index.html",
+      "render": "headless chromium via CDP viewport 1440x900 scale 1 jpeg quality 85, scroll to #checklist minus 330px",
+      "source_blob": "32d93ca4532bdac6f3f650085353a30bd85c514c"
+    },
+    {
+      "file": "docs/screenshots/mobile.jpg",
+      "source": "docs/index.html",
+      "render": "headless chromium via CDP viewport 390x844 scale 2 jpeg quality 85",
+      "source_blob": "32d93ca4532bdac6f3f650085353a30bd85c514c"
+    },
+    {
+      "file": "docs/screenshots/showcase.jpg",
+      "source": "docs/showcase/index.html",
+      "render": "headless chromium via CDP viewport 1440x900 scale 1 jpeg quality 85",
+      "source_blob": "ada8bcaedd5a8ca7f57d947dc3025148b81142ab"
+    }
+  ]
+}

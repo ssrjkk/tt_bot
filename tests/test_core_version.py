@@ -28,6 +28,11 @@ SURFACES = {
         r'"softwareVersion":"(\d+\.\d+)\.\d+',
     ),
     "docs/showcase/index.html": (STAMP, r"Telegram-бота v(\d+\.\d+)"),
+    "docs/og-card.html": (
+        r'class="stamp">v(\d+\.\d+)',
+        r"REV (\d+\.\d+)",
+        r"PRODUCTION v(\d+\.\d+)",
+    ),
     "server.json": (r'"version":\s*"(\d+\.\d+)\.\d+"',),
     "src/interfaces/web/miniapp.html": (STAMP,),
 }
@@ -51,6 +56,11 @@ def test_surface_list_is_pinned():
             r'"softwareVersion":"(\d+\.\d+)\.\d+',
         ),
         "docs/showcase/index.html": (STAMP, r"Telegram-бота v(\d+\.\d+)"),
+        "docs/og-card.html": (
+            r'class="stamp">v(\d+\.\d+)',
+            r"REV (\d+\.\d+)",
+            r"PRODUCTION v(\d+\.\d+)",
+        ),
         "server.json": (r'"version":\s*"(\d+\.\d+)\.\d+"',),
         "src/interfaces/web/miniapp.html": (STAMP,),
     }

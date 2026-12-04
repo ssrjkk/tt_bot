@@ -52,6 +52,7 @@ SRC_SUFFIXES = (".py", ".html")
 DOCS_SURFACES = (
     "docs/index.html",
     "docs/showcase/index.html",
+    "docs/og-card.html",
     "docs/DESIGN.md",
 )
 
