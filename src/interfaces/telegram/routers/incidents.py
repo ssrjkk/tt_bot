@@ -67,7 +67,7 @@ async def cb_incident_ack(call: CallbackQuery, repo: StorageRepository) -> None:
         return
     inc = await repo.ack_incident(inc_id, call.from_user.id)
     await _edit_incidents(call, repo)
-    await call.answer("✅ Ack" if inc else "Не найден")
+    await call.answer("✓ Ack" if inc else "Не найден")
 
 
 @router.callback_query(F.data.startswith("inc:sil:"))
@@ -79,7 +79,7 @@ async def cb_incident_silence(call: CallbackQuery, repo: StorageRepository) -> N
         return
     inc = await repo.silence_incident(inc_id, call.from_user.id, mins)
     await _edit_incidents(call, repo)
-    await call.answer(f"🔕 Заглушен на {mins}м" if inc else "Не найден")
+    await call.answer(f"‖ Заглушен на {mins}м" if inc else "Не найден")
 
 
 @router.callback_query(F.data.startswith("inc:res:"))
@@ -90,7 +90,7 @@ async def cb_incident_resolve(call: CallbackQuery, repo: StorageRepository) -> N
         return
     inc = await repo.resolve_incident(inc_id, call.from_user.id)
     await _edit_incidents(call, repo)
-    await call.answer("🟢 Закрыт" if inc else "Не найден")
+    await call.answer("✓ Закрыт" if inc else "Не найден")
 
 
 @router.callback_query(F.data.startswith("inc:ai:"))
@@ -113,7 +113,7 @@ async def cb_incident_ai(
         ep = mon.target_endpoint if mon else ""
     summary = await ai_triage.triage(inc, endpoint=ep)
     await call.message.answer(
-        f"🤖 <b>AI-триаж #{inc.id}</b>\n\n{html.escape(summary)}",
+        f"<b>AI-триаж #{inc.id}</b>\n\n{html.escape(summary)}",
         parse_mode="HTML",
     )
     await call.answer()
@@ -124,4 +124,4 @@ async def cb_incident_recheck(call: CallbackQuery, scheduler: MonitorScheduler) 
     if not call.from_user:
         return
     cnt = await scheduler.run_all_user_monitors(call.from_user.id, only_failed=True)
-    await call.answer(f"🔁 Перепроверено: {cnt}")
+    await call.answer(f"↻ Перепроверено: {cnt}")

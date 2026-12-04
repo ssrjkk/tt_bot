@@ -307,7 +307,7 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
   <div class="top-right">
     <span class="top-note">✎ Вставь любой URL в чат или нажми ⌘K</span>
     <button class="ctrl-pill" id="cmdk-open" type="button">Палитра <span class="kbd">⌘K</span></button>
-    <button class="ctrl-pill" id="theme-toggle" type="button">📐 Чертёж</button>
+    <button class="ctrl-pill" id="theme-toggle" type="button">Чертёж</button>
   </div>
 </div>
 
@@ -364,11 +364,11 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
     </div>
 
     <div class="sim-helpers">
-      <button class="mini-btn" id="sim-add" type="button">⚡ /add DemoAPI</button>
-      <button class="mini-btn" id="sim-tick" type="button">⏱ Тик планировщика</button>
-      <button class="mini-btn" id="sim-ssrf" type="button">🛡 SSRF (127.0.0.1)</button>
-      <button class="mini-btn danger" id="sim-idor" type="button">🔒 IDOR-атака</button>
-      <button class="mini-btn danger" id="sim-incident" type="button">🔴 Инцидент (2/2)</button>
+      <button class="mini-btn" id="sim-add" type="button">+ /add DemoAPI</button>
+      <button class="mini-btn" id="sim-tick" type="button">Тик планировщика</button>
+      <button class="mini-btn" id="sim-ssrf" type="button">SSRF (127.0.0.1)</button>
+      <button class="mini-btn danger" id="sim-idor" type="button">IDOR-атака</button>
+      <button class="mini-btn danger" id="sim-incident" type="button">✗ Инцидент (2/2)</button>
     </div>
   </section>
 
@@ -455,7 +455,7 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
   const THR_CYCLE = [1, 2, 3];
   const nextCycle = (arr, cur, fb) => { const i = arr.indexOf(cur); return i >= 0 ? arr[(i + 1) % arr.length] : fb; };
   const ivShort = sec => sec <= 0 ? "вручную" : `${sec/60}м`;
-  const barOf = logs => logs.length ? logs.slice(0,10).reverse().map(l => l.status==="completed"?"🟩":"🟥").join("") : "⬜ нет проверок";
+  const barOf = logs => logs.length ? logs.slice(0,10).reverse().map(l => l.status==="completed"?"█":"░").join("") : "░ нет проверок";
   const sparkOf = logs => {
     if(!logs.length) return "—";
     const b = "▁▂▃▄▅▆▇█";
@@ -470,7 +470,7 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
   const themeBtn = document.getElementById("theme-toggle");
   function applyTheme(mode){
     htmlEl.setAttribute("data-theme", mode);
-    themeBtn.textContent = mode === "blueprint" ? "📄 Блокнот" : "📐 Чертёж";
+    themeBtn.textContent = mode === "blueprint" ? "Блокнот" : "Чертёж";
     try{ localStorage.setItem("tt_bot_theme", mode); }catch(_e){}
   }
   try{
@@ -602,7 +602,7 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
   function checkThrottle(){
     const now = performance.now();
     if(now - lastClickTs < 400){
-      showAlert("⏳ <b>ThrottleMiddleware:</b> слишком частые клики (cooldown 0.4s)", "warn");
+      showAlert("· <b>ThrottleMiddleware:</b> слишком частые клики (cooldown 0.4s)", "warn");
       trace("ThrottleMiddleware", ['<span class="t-warn">middlewares.py → throttled rapid callback (rate_limit=0.4s)</span>'], "idor", {level:"WARNING", logger:"tt_bot.throttle", text:"Rate limit triggered for user_id=42"});
       return true;
     }
@@ -651,9 +651,9 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
     renderScreen(
       `Привет, <b>Engineer</b>!\n\n<b>tt_bot v3.0</b> — self-hosted монитор HTTP/HTTPS, SSL, TCP и RPC.\n<code>Мониторов: ${s.total} · UP: ${s.ok} · DOWN: ${s.fail} · SLA 24ч: ${s.sla}%</code>\n\nВыберите действие или отправьте <code>/add Название URL [сек]</code>:`,
       [
-        [["➕ Добавить монитор", startCreate], ["📋 Мои мониторы", () => showList("all")]],
-        [["📊 Аналитика и SLA", showStats], ["🚨 Инциденты", showIncidents]],
-        [["🔄 Проверить все", runAll], ["📤 Экспорт CSV", exportCsv]]
+        [["+ Добавить монитор", startCreate], ["Мои мониторы", () => showList("all")]],
+        [["Аналитика и SLA", showStats], ["Инциденты", showIncidents]],
+        [["↻ Проверить все", runAll], ["↓ Экспорт CSV", exportCsv]]
       ]
     );
     trace("menu:home", [
@@ -665,10 +665,10 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
 
   function showStatusCmd(){
     fsm = null;
-    const icons = {pending:"⏳", completed:"✅", failed:"❌"};
-    const lines = tasks.map(t => `${icons[t.status]||"📌"} <b>#${t.id}</b> ${esc(t.title)}${t.enabled?"":" ⏸"} — <code>${t.status.toUpperCase()}</code>`).join("\n");
+    const icons = {pending:"·", completed:"✓", failed:"✗"};
+    const lines = tasks.map(t => `${icons[t.status]||"·"} <b>#${t.id}</b> ${esc(t.title)}${t.enabled?"":" ‖"} — <code>${t.status.toUpperCase()}</code>`).join("\n");
     renderScreen(`<b>Статус мониторов (/status):</b>\n\n${lines || "Нет мониторов."}`, [
-      [["📋 Список", () => showList("all")], ["🔄 Проверить все", runAll], ["🏠 Меню", showHome]]
+      [["Список", () => showList("all")], ["↻ Проверить все", runAll], ["Меню", showHome]]
     ]);
     trace("cmd:/status", ['<span class="t-mod">interfaces/telegram/routers/common.py</span> → cmd_status()', '<span class="t-mod">storage/sqlite_repo.py</span> → get_user_stats(user_id=42)'], "idor", {text:"Command /status handled"});
   }
@@ -677,11 +677,11 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
     fsm = null;
     const incs = tasks.flatMap(t => t.logs.filter(l => l.status==="failed").map(l => ({id:t.id, title:t.title, ...l}))).slice(0,10);
     const body = incs.length
-      ? "🚨 <b>Последние инциденты:</b>\n\n" + incs.map(i => `❌ <b>#${i.id} ${esc(i.title)}</b>\n   <code>${i.at}</code> · ${i.ms} мс · ${esc(i.details)}`).join("\n")
-      : "🟢 <b>Инцидентов не зафиксировано.</b> Все сервисы работают чисто.";
+      ? "✗ <b>Последние инциденты:</b>\n\n" + incs.map(i => `✗ <b>#${i.id} ${esc(i.title)}</b>\n   <code>${i.at}</code> · ${i.ms} мс · ${esc(i.details)}`).join("\n")
+      : "✓ <b>Инцидентов не зафиксировано.</b> Все сервисы работают чисто.";
     const rows = incs.length
-      ? [[["🔁 Перепроверить упавшие", runFailed], ["❌ Список с ошибкой", () => showList("failed")]], [["📋 Все мониторы", () => showList("all")], ["🏠 Меню", showHome]]]
-      : [[["📋 Все мониторы", () => showList("all")], ["🏠 Меню", showHome]]];
+      ? [[["↻ Перепроверить упавшие", runFailed], ["✗ Список с ошибкой", () => showList("failed")]], [["Все мониторы", () => showList("all")], ["Меню", showHome]]]
+      : [[["Все мониторы", () => showList("all")], ["Меню", showHome]]];
     renderScreen(body, rows);
     trace("cmd:/incidents", ['<span class="t-mod">interfaces/telegram/routers/incidents.py</span> → cmd_incidents()', '<span class="t-mod">storage/sqlite_repo.py</span> → list_incidents(user_id=42, only_active=True)'], "sched", {text:`Fetched ${incs.length} incidents`});
   }
@@ -708,7 +708,7 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
     }
     t.expectedText = bodyText === "-" ? "" : bodyText;
     trace("cmd:/expect", ['<span class="t-mod">storage/sqlite_repo.py</span> → update_monitor_fields()', `<span class="t-ok">UPDATE monitors SET expected_text=${esc(t.expectedText||"''")} WHERE id=${tid} AND user_id=42</span>`], "probe", {text:`Updated expected_text for monitor #${tid}`});
-    showTask(tid, t.expectedText ? `🔎 Проверка тела: <code>${esc(t.expectedText)}</code>` : "🔎 Проверка тела отключена.");
+    showTask(tid, t.expectedText ? `· Проверка тела: <code>${esc(t.expectedText)}</code>` : "· Проверка тела отключена.");
   }
 
   function runAll(){
@@ -746,14 +746,14 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
     const t = {id:nextId++, title, cat:ep.startsWith("tcp://")?"devops":"backend", ep, interval:ivSec, prio:2, thr:2, status:"pending", enabled:true, fails:0, expectedText:"", logs:[]};
     tasks.unshift(t);
     trace("cmd:/add", ['<span class="t-mod">interfaces/telegram/routers/monitors.py</span> → cmd_add_monitor()', '<span class="t-mod">storage/sqlite_repo.py</span> → create_monitor()', `<span class="t-ok">INSERT INTO monitors</span> → #${t.id} ${esc(title)} (${ivSec}s)`], "idor", {text:`Quick-added monitor #${t.id} (${title})`});
-    showTask(t.id, `⚡ Монитор <b>#${t.id}</b> создан через <code>/add</code>!`);
+    showTask(t.id, `✓ Монитор <b>#${t.id}</b> создан через <code>/add</code>!`);
   }
 
   function startCreate(){
     fsm = {step:"title", draft:{}};
     renderScreen("<b>Шаг 1/5</b> — Введите название монитора (до 80 символов):", [
-      [["⚡ Подставить «Payment API»", () => handleFsmText("Payment API")]],
-      [["✖️ Отмена", showHome]]
+      [["Подставить «Payment API»", () => handleFsmText("Payment API")]],
+      [["✗ Отмена", showHome]]
     ], "Введите название...");
     trace("m:new", ['<span class="t-mod">interfaces/telegram/routers/monitors.py</span> → cb_fsm_start()', '<span class="t-mod">interfaces/telegram/states.py</span> → CreateMonitorSG.waiting_title']);
   }
@@ -767,7 +767,7 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
       renderScreen(`<b>Шаг 2/5</b> — Название: <b>${esc(fsm.draft.title)}</b>\nВыберите категорию:`, [
         [["Backend API", () => pickCat("backend")], ["QA AutoTest", () => pickCat("qa_test")]],
         [["RPC Node", () => pickCat("rpc_node")], ["DevOps / VPS", () => pickCat("devops")]],
-        [["✖️ Отмена", showHome]]
+        [["✗ Отмена", showHome]]
       ]);
     } else if(fsm.step === "endpoint"){
       const ep = val.includes("://") ? val : `https://${val}`;
@@ -775,7 +775,7 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
       renderScreen(`<b>Шаг 4/5</b> — Эндпоинт: <code>${esc(ep)}</code>\nКак часто проверять?`, [
         [["Только вручную", () => pickInterval(0)], ["Каждую 1 мин", () => pickInterval(60)]],
         [["Каждые 5 мин", () => pickInterval(300)], ["Каждые 15 мин", () => pickInterval(900)]],
-        [["✖️ Отмена", showHome]]
+        [["✗ Отмена", showHome]]
       ]);
     }
   }
@@ -783,9 +783,9 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
   function pickCat(cat){
     fsm.draft.cat = cat; fsm.step = "endpoint";
     renderScreen("<b>Шаг 3/5</b> — Введите эндпоинт (<code>https://...</code> или <code>tcp://host:port</code>):", [
-      [["⚡ https://pay.example.com/health", () => handleFsmText("https://pay.example.com/health")]],
-      [["🛡 Тест SSRF (http://127.0.0.1:8080)", () => handleFsmText("http://127.0.0.1:8080")]],
-      [["✖️ Отмена", showHome]]
+      [["https://pay.example.com/health", () => handleFsmText("https://pay.example.com/health")]],
+      [["Тест SSRF (http://127.0.0.1:8080)", () => handleFsmText("http://127.0.0.1:8080")]],
+      [["✗ Отмена", showHome]]
     ], "https://api.example.com/health");
   }
 
@@ -793,7 +793,7 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
     fsm.draft.interval = sec; fsm.step = "priority";
     renderScreen("<b>Шаг 5/5</b> — Выберите приоритет монитора:", [
       [["1 — Низкий", () => saveTask(1)], ["2 — Обычный", () => saveTask(2)], ["3 — Критический", () => saveTask(3)]],
-      [["✖️ Отмена", showHome]]
+      [["✗ Отмена", showHome]]
     ]);
   }
 
@@ -807,34 +807,34 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
   function showList(filter){
     fsm = null;
     const filtered = filter === "all" ? tasks : tasks.filter(t => t.status === filter);
-    const icons = {pending:"⏳", completed:"✅", failed:"❌"};
+    const icons = {pending:"·", completed:"✓", failed:"✗"};
     const rows = [[
       [filter==="all"?"• Все •":"Все", () => showList("all")],
-      [filter==="completed"?"• ✅ •":"✅", () => showList("completed")],
-      [filter==="failed"?"• ❌ •":"❌", () => showList("failed")],
-      [filter==="pending"?"• ⏳ •":"⏳", () => showList("pending")]
+      [filter==="completed"?"• ✓ •":"✓", () => showList("completed")],
+      [filter==="failed"?"• ✗ •":"✗", () => showList("failed")],
+      [filter==="pending"?"• · •":"·", () => showList("pending")]
     ]];
     filtered.slice(0,6).forEach(t => {
-      rows.push([[`${icons[t.status]||"📌"}${t.enabled?"":"⏸"} #${t.id} ${t.title} (P${t.prio})`, () => showTask(t.id)]]);
+      rows.push([[`${icons[t.status]||"·"}${t.enabled?"":"‖"} #${t.id} ${t.title} (P${t.prio})`, () => showTask(t.id)]]);
     });
-    rows.push([["⏸ Пауза всех", () => setAllEnabled(false)], ["▶️ Запустить всех", () => setAllEnabled(true)]]);
-    rows.push([["🔄 Проверить все", runAll], ["🏠 Меню", showHome]]);
+    rows.push([["‖ Пауза всех", () => setAllEnabled(false)], ["▸ Запустить всех", () => setAllEnabled(true)]]);
+    rows.push([["↻ Проверить все", runAll], ["Меню", showHome]]);
     renderScreen(filtered.length ? `<b>Ваши мониторы</b> (фильтр: ${filter}, всего: ${filtered.length}):` : `Нет мониторов со статусом <b>${filter}</b>.`, rows);
     trace(`m:list:${filter}:0`, ['<span class="t-mod">storage/sqlite_repo.py</span> → get_user_monitors(user_id=42, limit=10)'], "idor");
   }
 
   function taskCardText(t){
-    const badge = {completed:"🟢 UP", failed:"🔴 DOWN", pending:"🟡 PENDING"}[t.status] || t.status;
+    const badge = {completed:"✓ UP", failed:"✗ DOWN", pending:"‖ PENDING"}[t.status] || t.status;
     const iv = t.interval > 0 ? `каждые ${t.interval/60} мин` : "вручную";
-    const st = t.enabled ? "активен" : "пауза ⏸";
+    const st = t.enabled ? "активен" : "пауза ‖";
     const last = t.logs.length ? t.logs[0].at : "—";
     const okCnt = t.logs.filter(l => l.status === "completed").length;
     const pct = t.logs.length ? (okCnt / t.logs.length) * 100 : 100;
-    const expLine = t.expectedText ? `\n▪️ Тело: содержит <code>${esc(t.expectedText)}</code>` : "";
-    const slaLine = t.logs.length ? `\n▪️ SLA 24ч: <code>${meterOf(pct)}</code> <b>${pct.toFixed(1)}%</b>` : "";
-    const sparkLine = t.logs.length ? `\n▪️ Latency: <code>${sparkOf(t.logs)}</code>` : "";
-    const sslLine = t.logs.length && t.logs[0].ssl !== null ? `\n▪️ TLS/SSL: <code>${t.logs[0].ssl} дн.</code> (мин. 14 дн.)` : "";
-    return `<b>${badge} · Монитор #${t.id}</b> [P${t.prio}]\n▪️ Сервис: <b>${esc(t.title)}</b> (<code>${esc(t.cat)}</code>)\n▪️ Адрес: <code>${esc(t.ep)}</code>\n▪️ Цикл: ${iv} (${st}) · алерт ≥ ${t.thr}${expLine}${slaLine}\n▪️ История: ${barOf(t.logs)}${sparkLine}${sslLine}\n▪️ Проверка: <code>${last}</code>`;
+    const expLine = t.expectedText ? `\n· Тело: содержит <code>${esc(t.expectedText)}</code>` : "";
+    const slaLine = t.logs.length ? `\n· SLA 24ч: <code>${meterOf(pct)}</code> <b>${pct.toFixed(1)}%</b>` : "";
+    const sparkLine = t.logs.length ? `\n· Latency: <code>${sparkOf(t.logs)}</code>` : "";
+    const sslLine = t.logs.length && t.logs[0].ssl !== null ? `\n· TLS/SSL: <code>${t.logs[0].ssl} дн.</code> (мин. 14 дн.)` : "";
+    return `<b>${badge} · Монитор #${t.id}</b> [P${t.prio}]\n· Сервис: <b>${esc(t.title)}</b> (<code>${esc(t.cat)}</code>)\n· Адрес: <code>${esc(t.ep)}</code>\n· Цикл: ${iv} (${st}) · алерт ≥ ${t.thr}${expLine}${slaLine}\n· История: ${barOf(t.logs)}${sparkLine}${sslLine}\n· Проверка: <code>${last}</code>`;
   }
 
   function showTask(id, prefix){
@@ -844,11 +844,11 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
     const nIv = nextCycle(IV_CYCLE, t.interval, 60);
     const nThr = nextCycle(THR_CYCLE, t.thr, 2);
     renderScreen((prefix ? prefix + "\n\n" : "") + taskCardText(t), [
-      [["▶️ Проверить сейчас", () => runTask(t.id)]],
-      [[`🔁 P${t.prio} → P${nextP}`, () => changePrio(t.id, nextP)], [`⏱ ${ivShort(t.interval)} → ${ivShort(nIv)}`, () => changeInterval(t.id, nIv)]],
-      [[`🔔 Порог ${t.thr} → ${nThr}`, () => changeThreshold(t.id, nThr)], [t.enabled ? "⏸ Пауза" : "▶️ Включить", () => toggleTask(t.id)]],
-      [["📜 Логи (10)", () => showLogs(t.id)], ["📥 Логи CSV", () => exportTaskLogsCsv(t.id)]],
-      [["🗑 Удалить", () => askDelete(t.id)], ["◀️ К списку", () => showList("all")]]
+      [["▸ Проверить сейчас", () => runTask(t.id)]],
+      [[`↻ P${t.prio} → P${nextP}`, () => changePrio(t.id, nextP)], [`интервал: ${ivShort(t.interval)} → ${ivShort(nIv)}`, () => changeInterval(t.id, nIv)]],
+      [[`Порог ${t.thr} → ${nThr}`, () => changeThreshold(t.id, nThr)], [t.enabled ? "‖ Пауза" : "▸ Включить", () => toggleTask(t.id)]],
+      [["Логи (10)", () => showLogs(t.id)], ["↓ Логи CSV", () => exportTaskLogsCsv(t.id)]],
+      [["✗ Удалить", () => askDelete(t.id)], ["← К списку", () => showList("all")]]
     ]);
   }
 
@@ -873,8 +873,8 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
     const entry = {status:t.status, code, ssl, ms, details, at:nowStr()};
     t.logs.unshift(entry); t.logs = t.logs.slice(0,10);
 
-    if(t.fails === t.thr) showAlert(`🔴 <b>Инцидент на мониторе #${t.id}</b> (${esc(t.title)}): <code>${esc(details)}</code>`, "");
-    else if(ok && prevFails >= t.thr) showAlert(`🟢 <b>Восстановлен монитор #${t.id}</b> (${esc(t.title)}): <code>${esc(details)}</code>`, "ok");
+    if(t.fails === t.thr) showAlert(`✗ <b>Инцидент на мониторе #${t.id}</b> (${esc(t.title)}): <code>${esc(details)}</code>`, "");
+    else if(ok && prevFails >= t.thr) showAlert(`✓ <b>Восстановлен монитор #${t.id}</b> (${esc(t.title)}): <code>${esc(details)}</code>`, "ok");
     return {entry, blocked};
   }
 
@@ -887,7 +887,7 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
       blocked ? '<span class="t-warn">probes/engine.py → _SafeResolver BLOCKED private IP</span>' : `<span class="t-mod">probes/engine.py</span> → ${esc(entry.details)} (${entry.ms} мс)`,
       '<span class="t-mod">storage/sqlite_repo.py</span> → record_probe_outcome() [SQLite WAL]'
     ], blocked ? "ssrf" : "probe", {level: blocked ? "WARNING" : "INFO", logger:"tt_bot.probes", text:`monitor=#${id} ${entry.status} ${entry.ms}ms (${entry.details})`});
-    showTask(id, `${entry.status==="completed"?"✅":"❌"} <b>Проверка #${id}:</b> <code>${entry.ms} мс</code> · <code>${esc(entry.details)}</code>`);
+    showTask(id, `${entry.status==="completed"?"✓":"✗"} <b>Проверка #${id}:</b> <code>${entry.ms} мс</code> · <code>${esc(entry.details)}</code>`);
   }
 
   function changePrio(id, prio){ const t = tasks.find(x=>x.id===id); if(!t) return; t.prio = prio; trace("repo.update_monitor_fields()", [`<span class="t-ok">UPDATE monitors SET priority=${prio} WHERE id=${id} AND user_id=42</span>`], "idor", {text:`Updated monitor #${id} priority -> P${prio}`}); showTask(id); }
@@ -898,8 +898,8 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
   function showLogs(id){
     const t = tasks.find(x => x.id === id);
     if(!t) return;
-    const body = t.logs.length ? t.logs.map(l => `${l.status==="completed"?"✅":"❌"} <code>${l.at}</code> · ${l.ms} мс · ${esc(l.details)}`).join("\n") : "История проверок пока пуста.";
-    renderScreen(`<b>Последние проверки #${t.id} (${esc(t.title)}):</b>\n\n${body}`, [[["◀️ Назад", () => showTask(t.id)], ["📥 Логи CSV", () => exportTaskLogsCsv(t.id)]]]);
+    const body = t.logs.length ? t.logs.map(l => `${l.status==="completed"?"✓":"✗"} <code>${l.at}</code> · ${l.ms} мс · ${esc(l.details)}`).join("\n") : "История проверок пока пуста.";
+    renderScreen(`<b>Последние проверки #${t.id} (${esc(t.title)}):</b>\n\n${body}`, [[["← Назад", () => showTask(t.id)], ["↓ Логи CSV", () => exportTaskLogsCsv(t.id)]]]);
     trace(`m:view:${id}`, ['<span class="t-mod">storage/sqlite_repo.py</span> → get_monitor_logs(monitor_id, user_id=42, limit=12)'], "idor");
   }
 
@@ -910,14 +910,14 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
     const cell = v => { const s = String(v??""); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s; };
     const rows = [["id","monitor_id","status","latency_ms","status_code","ssl_days_left","details","executed_at"], ...t.logs.map((l, i) => [i+1, t.id, l.status, l.ms, l.code, l.ssl??"", sanitize(l.details), l.at])];
     const csv = rows.map(row => row.map(cell).join(",")).join("\r\n");
-    renderScreen(`📎 <b>monitor_${t.id}_logs.csv</b> (CSV):\n\n<code>${esc(csv)}</code>`, [[["◀️ К карточке", () => showTask(t.id)], ["🏠 Меню", showHome]]]);
+    renderScreen(`<b>monitor_${t.id}_logs.csv</b> (CSV):\n\n<code>${esc(csv)}</code>`, [[["← К карточке", () => showTask(t.id)], ["Меню", showHome]]]);
     trace("core/incident_engine.export_logs_csv()", ['<span class="t-mod">core/incident_engine.py</span> → export_logs_csv(monitor_id, user_id=42)', '<span class="t-ok">CSV formula prefixes sanitized</span>'], "csv", {text:`Exported logs CSV for monitor #${id}`});
   }
 
   function askDelete(id){
     const t = tasks.find(x => x.id === id);
     if(!t) return;
-    renderScreen(`Удалить монитор <b>#${t.id} «${esc(t.title)}»</b> (soft-delete)?`, [[["✅ Да, удалить", () => confirmDelete(id)], ["↩️ Отмена", () => showTask(id)]]]);
+    renderScreen(`Удалить монитор <b>#${t.id} «${esc(t.title)}»</b> (soft-delete)?`, [[["✓ Да, удалить", () => confirmDelete(id)], ["✗ Отмена", () => showTask(id)]]]);
   }
   function confirmDelete(id){
     tasks = tasks.filter(x => x.id !== id);
@@ -928,7 +928,7 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
 
   function showStats(){
     const s = computeGlobalStats();
-    renderScreen(`<b>📊 Аналитика и SLA (24 часа)</b>\n\n▪️ Всего мониторов: <b>${s.total}</b>\n▪️ Работают (UP): <b>${s.ok}</b>\n▪️ С ошибкой (DOWN): <b>${s.fail}</b>\n▪️ Проверок за 24ч: <b>${s.checks}</b>\n▪️ Uptime (SLA 24ч): <code>${meterOf(parseFloat(s.sla))}</code> <b>${s.sla}%</b>\n▪️ Средний latency: <code>${s.avg} мс</code>\n▪️ P95 latency: <code>${s.p95} мс</code>`, [[["🏠 Меню", showHome], ["📋 Мониторы", () => showList("all")]]]);
+    renderScreen(`<b>Аналитика и SLA (24 часа)</b>\n\n· Всего мониторов: <b>${s.total}</b>\n· Работают (UP): <b>${s.ok}</b>\n· С ошибкой (DOWN): <b>${s.fail}</b>\n· Проверок за 24ч: <b>${s.checks}</b>\n· Uptime (SLA 24ч): <code>${meterOf(parseFloat(s.sla))}</code> <b>${s.sla}%</b>\n· Средний latency: <code>${s.avg} мс</code>\n· P95 latency: <code>${s.p95} мс</code>`, [[["Меню", showHome], ["Мониторы", () => showList("all")]]]);
     trace("menu:stats", ['<span class="t-mod">storage/sqlite_repo.py</span> → get_user_stats(user_id=42)', `<span class="t-ok">SLA 24ч = ${s.sla}% · P95 = ${s.p95} мс</span>`], "probe");
   }
 
@@ -937,12 +937,12 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
     const cell = v => { const s = String(v??""); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g,'""')}"` : s; };
     const rows = [["id","title","category","endpoint","status","interval_sec","enabled","is_public","managed_by"], ...tasks.map(t => [t.id, sanitize(t.title), t.cat, sanitize(t.ep), t.status, t.interval, t.enabled?1:0, 0, "ui"])];
     const csv = rows.map(row => row.map(cell).join(",")).join("\r\n");
-    renderScreen(`📎 <b>monitors.csv</b> (CSV):\n\n<code>${esc(csv)}</code>`, [[["🏠 Меню", showHome]]]);
+    renderScreen(`<b>monitors.csv</b> (CSV):\n\n<code>${esc(csv)}</code>`, [[["Меню", showHome]]]);
     trace("menu:export", ['<span class="t-mod">interfaces/telegram/routers/common.py</span> → cmd_export()', '<span class="t-mod">core/incident_engine.py</span> → export_monitors_csv(user_id=42)', '<span class="t-ok">CSV formula prefixes sanitized</span>'], "csv", {text:"Exported full CSV report for user_id=42"});
   }
 
   function simulateIdor(){
-    showTgPopup("⛔ Доступ запрещён (IDOR Guard)", "Монитор #1 не найден или нет доступа для user_id=9999.");
+    showTgPopup("✗ Доступ запрещён (IDOR Guard)", "Монитор #1 не найден или нет доступа для user_id=9999.");
     trace("IDOR ATTACK BLOCKED", [
       '<span class="t-warn">attacker user_id=9999 → callback: m:delok:1</span>',
       '<span class="t-mod">storage/sqlite_repo.py</span> → soft_delete_monitor(monitor_id=1, user_id=9999)',
@@ -967,12 +967,12 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
     if(/^(https?|tcp|rpc):\/\//i.test(val)){
       const ep = val.split(/\s+/)[0];
       renderScreen(`Похоже на эндпоинт. Чтобы добавить его одной строкой, отправьте:\n<code>/add Service ${esc(ep)} 60</code>`, [
-        [["⚡ Добавить сейчас", () => quickAdd(`/add Service ${ep} 60`)], ["🏠 Меню", showHome]]
+        [["+ Добавить сейчас", () => quickAdd(`/add Service ${ep} 60`)], ["Меню", showHome]]
       ]);
       trace("fallback_message()", ['<span class="t-mod">interfaces/telegram/routers/common.py</span> → smart URL hint (zero dead ends)'], "idor");
       return;
     }
-    renderScreen("Не понял сообщение. Используйте меню ниже или /help:", [[["🏠 Главное меню", showHome]]]);
+    renderScreen("Не понял сообщение. Используйте меню ниже или /help:", [[["Главное меню", showHome]]]);
   });
 
   document.getElementById("btn-cmd-start").addEventListener("click", () => { hideAlert(); showHome(); });
@@ -1010,7 +1010,7 @@ html[data-theme="blueprint"] .spec-matrix{border-color:var(--sheet-border)}
     {label:"Смоделировать SSRF-атаку (127.0.0.1)", hint:"SSRF", run:() => document.getElementById("sim-ssrf").click()},
     {label:"Открыть вкладку SQLite WAL Inspector", hint:"SQL", run:() => switchInspector("sql")},
     {label:"Открыть вкладку JSON Logs", hint:"JSON", run:() => switchInspector("json")},
-    {label:"Переключить: Блокнот ↔ Чертёж", hint:"T", run:() => applyTheme(htmlEl.getAttribute("data-theme")==="blueprint"?"paper":"blueprint")},
+    {label:"Переключить: Блокнот ⇄ Чертёж", hint:"T", run:() => applyTheme(htmlEl.getAttribute("data-theme")==="blueprint"?"paper":"blueprint")},
     {label:"Вернуться на главную страницу", hint:"../", run:() => { window.location.href = "../"; }}
   ];
   function renderCmdk(){

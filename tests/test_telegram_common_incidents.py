@@ -211,7 +211,7 @@ async def test_incident_commands_and_callbacks(
 
     ack = call_factory(f"inc:ack:{inc.id}")
     await incidents.cb_incident_ack(ack, repo)
-    assert ack.answers[0][0] == "✅ Ack"
+    assert ack.answers[0][0] == "✓ Ack"
 
     silence = call_factory(f"inc:sil:{inc.id}:15")
     await incidents.cb_incident_silence(silence, repo)
@@ -219,7 +219,7 @@ async def test_incident_commands_and_callbacks(
 
     resolve = call_factory(f"inc:res:{inc.id}")
     await incidents.cb_incident_resolve(resolve, repo)
-    assert resolve.answers[0][0] == "🟢 Закрыт"
+    assert resolve.answers[0][0] == "✓ Закрыт"
 
     active = await _incident(repo, monitor_id=mid)
     ai_missing = call_factory(f"inc:ai:{active.id}", user_id=99)

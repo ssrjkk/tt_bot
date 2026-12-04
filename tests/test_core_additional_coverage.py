@@ -329,11 +329,11 @@ async def test_incident_escalations_and_csv_exports(repo):
 
 
 def test_formatter_edge_paths():
-    assert build_uptime_bar([]) == "⬜" * 5
+    assert build_uptime_bar([]) == "░" * 5
     assert build_latency_sparkline([]) == "—"
     logs = [ExecutionLogDTO(1, 1, "success", 12.0, "HTTP 200")]
     assert len(build_latency_sparkline(logs)) == 1
-    assert build_uptime_bar(logs) == "🟩"
+    assert build_uptime_bar(logs) == "█"
     monitor = MonitorDTO(
         1,
         42,
@@ -359,7 +359,12 @@ def test_formatter_edge_paths():
             HeartbeatDTO(3, 42, 42, "Other", "token3", status="pending"),
         ]
     )
-    assert "🟢" in heartbeats and "🔴" in heartbeats and "⏳" in heartbeats
+    ok_line = next(ln for ln in heartbeats.splitlines() if "Backup" in ln)
+    overdue_line = next(ln for ln in heartbeats.splitlines() if "Cron" in ln)
+    pending_line = next(ln for ln in heartbeats.splitlines() if "Other" in ln)
+    assert ok_line.startswith("✓ ")
+    assert overdue_line.startswith("✗ ")
+    assert pending_line.startswith("· ")
 
 
 def test_router_registration_and_url_redaction_boundaries():

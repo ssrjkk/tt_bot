@@ -69,7 +69,7 @@ async def _render_monitors_list(
         offset=page * 10,
     )
     flt = html.escape(status_filter)
-    header = f"📋 <b>Мониторы</b> (фильтр: <code>{flt}</code>)"
+    header = f"<b>Мониторы</b> (фильтр: <code>{flt}</code>)"
     if not monitors:
         header += "\n\nСписок пуст. Добавьте через <code>/add Name https://url</code>."
     await _safe_edit(
@@ -127,7 +127,7 @@ async def cmd_add_monitor(message: Message, repo: StorageRepository) -> None:
     try:
         endpoint = normalize_endpoint(raw_url)
     except ValueError as exc:
-        await message.answer(f"❌ {html.escape(str(exc))}", parse_mode="HTML")
+        await message.answer(f"✗ {html.escape(str(exc))}", parse_mode="HTML")
         return
     mon_id = await repo.create_monitor(
         MonitorDTO(
@@ -176,7 +176,7 @@ async def cmd_expect(message: Message, repo: StorageRepository) -> None:
     ok = await repo.update_monitor_fields(
         int(parts[1]), message.from_user.id, expected_text=expected
     )
-    await message.answer("✅ Обновлено." if ok else "❌ Монитор не найден.")
+    await message.answer("✓ Обновлено." if ok else "✗ Монитор не найден.")
 
 
 @router.message(Command("contract"))
@@ -194,7 +194,7 @@ async def cmd_contract(message: Message, repo: StorageRepository) -> None:
     ok = await repo.update_monitor_fields(
         int(parts[1]), message.from_user.id, json_contract=contract
     )
-    await message.answer("✅ Контракт обновлён." if ok else "❌ Не найден.")
+    await message.answer("✓ Контракт обновлён." if ok else "✗ Не найден.")
 
 
 def _apply_header_update(
@@ -229,22 +229,22 @@ async def cmd_header(
         )
         return
     if secret_box is None:
-        await message.answer("❌ ENCRYPTION_KEYS не настроен.")
+        await message.answer("✗ ENCRYPTION_KEYS не настроен.")
         return
     mon = await repo.get_monitor_by_id(int(parts[1]), user_id=message.from_user.id)
     if mon is None or mon.id is None:
-        await message.answer("❌ Монитор не найден.")
+        await message.answer("✗ Монитор не найден.")
         return
     try:
         h_name, enc = _apply_header_update(mon, parts[2], parts[3], secret_box)
     except ValueError as exc:
-        await message.answer(f"❌ {html.escape(str(exc))}", parse_mode="HTML")
+        await message.answer(f"✗ {html.escape(str(exc))}", parse_mode="HTML")
         return
     await repo.update_monitor_fields(
         mon.id, message.from_user.id, headers_encrypted=enc
     )
     await message.answer(
-        f"🔐 Заголовок <code>{html.escape(h_name)}</code> сохранён.",
+        f"Заголовок <code>{html.escape(h_name)}</code> сохранён.",
         parse_mode="HTML",
     )
 
@@ -261,12 +261,12 @@ async def cmd_public(message: Message, repo: StorageRepository) -> None:
         return
     mon = await repo.get_monitor_by_id(int(parts[1]), user_id=message.from_user.id)
     if mon is None or mon.id is None:
-        await message.answer("❌ Монитор не найден.")
+        await message.answer("✗ Монитор не найден.")
         return
     new_val = not mon.is_public
     await repo.update_monitor_fields(mon.id, message.from_user.id, is_public=new_val)
     lbl = "публичным (/status)" if new_val else "приватным"
-    await message.answer(f"✅ Монитор #{mon.id} стал {lbl}.")
+    await message.answer(f"✓ Монитор #{mon.id} стал {lbl}.")
 
 
 @router.callback_query(F.data.startswith("m:list:"))
@@ -284,7 +284,7 @@ async def cb_pause_all(call: CallbackQuery, repo: StorageRepository) -> None:
         return
     cnt = await repo.set_all_monitors_enabled(call.from_user.id, False)
     await _render_monitors_list(call, repo)
-    await call.answer(f"⏸ На паузе: {cnt}")
+    await call.answer(f"‖ На паузе: {cnt}")
 
 
 @router.callback_query(F.data == "m:resumeall")
@@ -293,7 +293,7 @@ async def cb_resume_all(call: CallbackQuery, repo: StorageRepository) -> None:
         return
     cnt = await repo.set_all_monitors_enabled(call.from_user.id, True)
     await _render_monitors_list(call, repo)
-    await call.answer(f"▶️ Запущено: {cnt}")
+    await call.answer(f"▸ Запущено: {cnt}")
 
 
 @router.callback_query(F.data == "m:runall")
@@ -301,7 +301,7 @@ async def cb_run_all(call: CallbackQuery, scheduler: MonitorScheduler) -> None:
     if not call.from_user:
         return
     cnt = await scheduler.run_all_user_monitors(call.from_user.id)
-    await call.answer(f"🔄 Проверено: {cnt}")
+    await call.answer(f"↻ Проверено: {cnt}")
 
 
 @router.callback_query(F.data.startswith("m:view:"))
@@ -335,7 +335,7 @@ async def cb_monitor_run(
     logs = await repo.get_monitor_logs(mon_id, user_id=call.from_user.id, limit=12)
     if mon is not None:
         await _safe_edit(call, render_monitor_card(mon, logs), monitor_actions_kb(mon))
-    await call.answer("🟢 OK" if res.ok else "🔴 FAIL")
+    await call.answer("✓ OK" if res.ok else "✗ FAIL")
 
 
 @router.callback_query(F.data.startswith("m:toggle:"))
@@ -399,7 +399,7 @@ async def cb_monitor_delask(call: CallbackQuery) -> None:
         return
     await _safe_edit(
         call,
-        f"🗑 Удалить монитор <b>#{mon_id}</b> (soft-delete)?",
+        f"✗ Удалить монитор <b>#{mon_id}</b> (soft-delete)?",
         delete_confirm_kb(mon_id),
     )
     await call.answer()
@@ -413,7 +413,7 @@ async def cb_monitor_delok(call: CallbackQuery, repo: StorageRepository) -> None
         return
     ok = await repo.soft_delete_monitor(mon_id, call.from_user.id)
     await _render_monitors_list(call, repo)
-    await call.answer("🗑 Удалён" if ok else "Не найден")
+    await call.answer("Удалено" if ok else "Не найден")
 
 
 @router.callback_query(F.data == "m:new")
@@ -460,7 +460,7 @@ async def fsm_endpoint(message: Message, state: FSMContext) -> None:
     try:
         ep = normalize_endpoint(message.text or "")
     except ValueError as exc:
-        await message.answer(f"❌ {html.escape(str(exc))}", parse_mode="HTML")
+        await message.answer(f"✗ {html.escape(str(exc))}", parse_mode="HTML")
         return
     await state.update_data(target_endpoint=ep)
     await state.set_state(CreateMonitorSG.waiting_interval)
@@ -503,4 +503,4 @@ async def fsm_priority(
     mon = await repo.get_monitor_by_id(mon_id, user_id=call.from_user.id)
     if mon is not None:
         await _safe_edit(call, render_monitor_card(mon, []), monitor_actions_kb(mon))
-    await call.answer("✅ Монитор создан")
+    await call.answer("✓ Монитор создан")

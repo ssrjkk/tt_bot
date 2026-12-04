@@ -43,7 +43,7 @@ class AlertStormBatcher:
         body = (
             msgs[0]
             if len(msgs) == 1
-            else f"⚡️ <b>Пакет алертов ({len(msgs)})</b>\n\n" + "\n\n".join(msgs[:10])
+            else f"✗ <b>Пакет алертов ({len(msgs)})</b>\n\n" + "\n\n".join(msgs[:10])
         )
         await self._send_with_retry(chat_id, body)
 
@@ -125,7 +125,7 @@ class IncidentEngine:
         safe_details = html.escape(redact_url(result.details))
         await self.batcher.enqueue(
             monitor.effective_workspace_id(),
-            f"🔴 <b>Инцидент #{inc.id}</b>: {html.escape(redact_url(inc.title))}\n"
+            f"✗ <b>Инцидент #{inc.id}</b>: {html.escape(redact_url(inc.title))}\n"
             f"<code>{safe_details}</code> ({latency_ms:.0f} ms)",
         )
         await self.repo.clear_pending_alert(monitor.id, monitor.user_id, "incident")
@@ -157,7 +157,7 @@ class IncidentEngine:
             return resolved
         await self.batcher.enqueue(
             monitor.effective_workspace_id(),
-            f"🟢 <b>Восстановлен #{resolved.id}</b>: "
+            f"✓ <b>Восстановлен #{resolved.id}</b>: "
             f"{html.escape(redact_url(monitor.title))} ({latency_ms:.0f} ms)",
         )
         await self.repo.clear_pending_alert(monitor.id, monitor.user_id, "recovery")
@@ -182,7 +182,7 @@ class IncidentEngine:
             if inc is not None:
                 await self.batcher.enqueue(
                     workspace_id,
-                    f"🟢 <b>Авто-закрыт #{inc.id}</b> "
+                    f"✓ <b>Авто-закрыт #{inc.id}</b> "
                     f"({html.escape(source)}): {html.escape(redact_url(inc.title))}",
                 )
             return inc
@@ -200,7 +200,7 @@ class IncidentEngine:
         if created:
             await self.batcher.enqueue(
                 workspace_id,
-                f"🔴 <b>{html.escape(source)} #{inc.id}</b> "
+                f"✗ <b>{html.escape(source)} #{inc.id}</b> "
                 f"[{html.escape(severity)}]: {html.escape(redact_url(inc.title))}",
             )
         return inc
@@ -217,7 +217,7 @@ class IncidentEngine:
             await self.repo.bump_incident_escalation(inc.id)
             await self.batcher.enqueue(
                 inc.workspace_id,
-                f"⚠️ <b>Эскалация #{inc.id}</b> "
+                f"! <b>Эскалация #{inc.id}</b> "
                 f"(#{inc.escalation_count + 1}): {html.escape(redact_url(inc.title))}",
             )
             count += 1

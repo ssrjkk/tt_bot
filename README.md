@@ -2,7 +2,7 @@
 
 Единый асинхронный self-hosted ChatOps-контроллер для мониторинга HTTP/HTTPS, TLS-сертификатов, TCP-сервисов, Web3 JSON-RPC, JSON-контрактов и dead-man's switch heartbeats.
 
-**Сайт-блокнот и витрина (📄 Блокнот / 📐 Чертёж + `⌘K`):**
+**Сайт-блокнот и витрина (Блокнот / Чертёж + `⌘K`):**
 - Лендинг: https://ssrjkk.github.io/tt_bot/
 - Витрина: https://ssrjkk.github.io/tt_bot/showcase/
 
@@ -10,6 +10,10 @@
 - **Модульная архитектура (`src/`)**: `core/`, `probes/`, `storage/`, `ingest/`, `interfaces/{telegram,web,mcp,cli}`.
 - **SQLite WAL + Single-Writer Batch Queue**: `isolation_level=None` + `BEGIN IMMEDIATE`, взвешенные `probe_rollups_1h`, онлайн-бэкап `VACUUM INTO`, soft-delete, `audit_logs`, автомиграция v1/v2 (`tasks` → `monitors`).
 - **Zero-Trust безопасность**: `SafeResolver` (`ttl_dns_cache=0`, CGNAT `100.64/10`, 6to4, Teredo, IPv4-mapped), многохоповые редиректы со срезом `Authorization`/`Cookie` на cross-origin и `POST -> GET`, `SecretBox` AES-256-GCM с ротацией `kid` (`reencrypt-secrets`), `redact_url()`, `sanitize_csv_cell()`; срок TLS-сертификата читается из живого соединения без привязки к локали, и нечитаемый срок считает пробу упавшей.
+- **Монохромный интерфейс.** Подписи кнопок, карточки, алерты и страницы витрины собраны
+  из текстовых глифов (`✓ ✗ · ▸ ‖ → ← ↻ █ ░ ⇄`): символ со свойством Emoji=Yes клиент
+  Telegram рисует цветной картинкой, поэтому `tests/test_ui_glyphs.py` сверяет каждый знак
+  с таблицей Unicode `emoji-data.txt` и запрещает вариационные селекторы.
 - **Дерево зависимостей**: `monitors.parent_id` и команды `/link`, `/tree`, `/impact`, `/recheck`, `/maintenance`. Окно обслуживания предка глушит алерты всего поддерева, возврат родителя каскадом перепроверяет детей, а порог срабатывания, незакрытый алерт и признак каскада лежат в строке монитора и переживают рестарт процесса.
 - **Инциденты и интеграции**: Alertmanager (Bearer + cap 100 + дедупликация `fingerprint` + автозакрытие), GitHub Actions (`ping` + HMAC + `ReplayGuard`), `cppload-workflow`, `/ping/{token}`, BYOK AI-триаж (OWASP LLM01), GitOps `monitors.yaml` (`${VAR:-default}` + `managed_by`), импорт Opsgenie, Mini App (`/miniapp`) и нативный MCP Streamable HTTP (`2026-07-28`, `/mcp`).
 

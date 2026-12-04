@@ -102,4 +102,4 @@ async def cb_hb_del(call: CallbackQuery, repo: StorageRepository) -> None:
             )
         except TelegramBadRequest:
             pass
-    await call.answer("🗑 Удалён" if ok else "Не найден")
+    await call.answer("Удалено" if ok else "Не найден")
