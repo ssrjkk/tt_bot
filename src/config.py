@@ -47,6 +47,7 @@ class Settings:
     scheduler_tick_sec: float = 15.0
     allow_private_endpoints: bool = False
     allowed_user_ids: frozenset[int] = frozenset()
+    allow_all_users: bool = False
     max_tasks_per_user: int = 100
     max_queue_size: int = 1000
     log_retention_days: int = 30
@@ -69,9 +70,11 @@ def load_settings(*, require_token: bool = True) -> Settings:
     throttle_rate = _env_float("THROTTLE_RATE_SEC", 0.4, 0.0)
     allow_private = _parse_bool(os.getenv("ALLOW_PRIVATE_ENDPOINTS", "false"))
     allowed_user_ids = _env_ids("ALLOWED_USER_IDS")
-    if allow_private and not allowed_user_ids:
+    allow_all_users = _parse_bool(os.getenv("ALLOW_ALL_USERS", "false"))
+    if allow_private and (allow_all_users or not allowed_user_ids):
         raise RuntimeError(
-            "ALLOW_PRIVATE_ENDPOINTS=true requires a non-empty ALLOWED_USER_IDS"
+            "ALLOW_PRIVATE_ENDPOINTS=true requires a non-empty ALLOWED_USER_IDS "
+            "and an unset ALLOW_ALL_USERS"
         )
     max_tasks = _env_int("MAX_TASKS_PER_USER", 100, 1)
     max_queue = _env_int("MAX_QUEUE_SIZE", 1000, 1)
@@ -87,6 +90,7 @@ def load_settings(*, require_token: bool = True) -> Settings:
         scheduler_tick_sec=scheduler_tick,
         allow_private_endpoints=allow_private,
         allowed_user_ids=allowed_user_ids,
+        allow_all_users=allow_all_users,
         max_tasks_per_user=max_tasks,
         max_queue_size=max_queue,
         log_retention_days=retention_days,

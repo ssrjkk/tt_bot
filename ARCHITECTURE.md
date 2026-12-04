@@ -9,7 +9,7 @@ Telegram Bot API (/start, /add, /status, /incidents, /stats, /export, /help, /ca
                    /link, /tree, /impact, /recheck, /maintenance)
        │
        ▼
-src/middlewares.py (ThrottleMiddleware — anti-flood per user_id)
+src/middlewares.py (AllowlistMiddleware — fail-closed доступ; ThrottleMiddleware — anti-flood per user_id)
        │
        ▼
 src/handlers.py (aiogram 3 Router + states.py + keyboards.py)
@@ -57,8 +57,11 @@ MonitorScheduler (тик каждые SCHEDULER_TICK_SEC)
 - `_SafeResolver` валидирует IP прямо внутри `aiohttp.TCPConnector` (`ttl_dns_cache=0`),
   а TCP-пробы коннектятся к уже проверенному IP. Запрещён любой адрес с
   `ip.is_global == False`, включая CGNAT `100.64.0.0/10` и IPv4-mapped варианты.
-- `ALLOW_PRIVATE_ENDPOINTS=true` не запускается без `ALLOWED_USER_IDS`; allowlist
-  middleware блокирует чужие сообщения и callback-и до обработчиков. Создание мониторов
+- `AllowlistMiddleware` fail-closed: пустой `ALLOWED_USER_IDS` отклоняет каждое сообщение
+  и callback (событие без `from_user` тоже) до троттлинга и обработчиков, а при старте
+  пишется предупреждение. Открытый режим — только явный `ALLOW_ALL_USERS=1`, который
+  перекрывает непустой список. Поэтому `ALLOW_PRIVATE_ENDPOINTS=true` не запускается
+  с пустым `ALLOWED_USER_IDS` или с `ALLOW_ALL_USERS`. Создание мониторов
   ограничено `MAX_TASKS_PER_USER`, очередь — `MAX_QUEUE_SIZE`.
 - Каждая кнопка в `src/keyboards.py` имеет обработчик в `src/handlers.py`.
 - Инцидент принадлежит верхнему упавшему предку: `find_root_cause()` поднимается по

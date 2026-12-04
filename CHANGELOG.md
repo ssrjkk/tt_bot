@@ -2,6 +2,24 @@
 
 Все заметные изменения проекта. Формат — [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Changed
+- **Allowlist Telegram стал fail-closed.** Раньше пустой `ALLOWED_USER_IDS` означал
+  «доступен всем»: `AllowlistMiddleware` при пустом списке пропускал каждый запрос в
+  обработчики. Теперь пустой список отклоняет каждое сообщение и callback (и событие без
+  `from_user`), а при старте пишется предупреждение.
+- `ALLOW_PRIVATE_ENDPOINTS=true` отказывает в старте не только с пустым
+  `ALLOWED_USER_IDS`, но и с включённым `ALLOW_ALL_USERS`: бот, который опрашивает
+  intranet, не может быть доступен всем.
+
+### Added
+- `ALLOW_ALL_USERS=1` — явный открытый режим; перекрывает непустой список и попадает в
+  лог предупреждением.
+- `tests/test_middlewares.py` проверяет доступ и троттлинг на реальных объектах aiogram
+  (`Message`, `CallbackQuery`, `Dispatcher.feed_update`) и на исходной сборке цепочки в
+  `src/main.py`; подменён только сетевой транспорт, заглушек проверяемого кода нет.
+
 ## [2.5.0] — 2026-11-29
 
 ### Added

@@ -1,13 +1,37 @@
+import logging
 import time
 from typing import Any, Awaitable, Callable, Dict
 
 from aiogram import BaseMiddleware
 from aiogram.types import CallbackQuery, Message, TelegramObject
 
+logger = logging.getLogger(__name__)
+
 
 class AllowlistMiddleware(BaseMiddleware):
-    def __init__(self, allowed_user_ids: frozenset[int] = frozenset()) -> None:
+    """Fail-closed: пустой allowlist отклоняет все запросы, открытый режим — только
+    явный `allow_all_users` (событие без `from_user` тоже блокируется)."""
+
+    def __init__(
+        self,
+        allowed_user_ids: frozenset[int] = frozenset(),
+        allow_all_users: bool = False,
+    ) -> None:
         self.allowed_user_ids = allowed_user_ids
+        self.allow_all_users = allow_all_users
+        if allow_all_users:
+            ignored = (
+                f"; {len(self.allowed_user_ids)} ALLOWED_USER_IDS ignored"
+                if self.allowed_user_ids
+                else ""
+            )
+            logger.warning(
+                "Open mode: ALLOW_ALL_USERS is set, serving every user%s", ignored
+            )
+        elif not self.allowed_user_ids:
+            logger.warning(
+                "ALLOWED_USER_IDS is empty: refusing every request (fail-closed)"
+            )
 
     async def __call__(
         self,
@@ -15,7 +39,7 @@ class AllowlistMiddleware(BaseMiddleware):
         event: TelegramObject,
         data: Dict[str, Any],
     ) -> Any:
-        if not self.allowed_user_ids:
+        if self.allow_all_users:
             return await handler(event, data)
         user = getattr(event, "from_user", None)
         if user is not None and user.id in self.allowed_user_ids:

@@ -48,7 +48,10 @@ controlled intranet stand, not a public deployment.
 
 Key variables are `DB_PATH`, `WORKERS_COUNT`, `PROBE_TIMEOUT_SEC`,
 `SCHEDULER_TICK_SEC`, `LOG_RETENTION_DAYS`, `THROTTLE_RATE_SEC` and `LOG_FORMAT`.
-`ALLOWED_USER_IDS` restricts bot access; it is mandatory when
+`ALLOWED_USER_IDS` restricts bot access and it is fail-closed: while the list is
+empty the bot refuses every message and callback (`Доступ запрещён`) and logs a
+warning at startup. Serving everyone takes an explicit `ALLOW_ALL_USERS=1`, which
+overrides a non-empty list and is refused together with
 `ALLOW_PRIVATE_ENDPOINTS=true`. `MAX_TASKS_PER_USER` (default 100) and
 `MAX_QUEUE_SIZE` (default 1000) bound resource usage. See `.env.example` for the
 complete list.

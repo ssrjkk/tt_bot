@@ -124,7 +124,9 @@ async def main() -> None:
     await scheduler.start()
 
     dp = Dispatcher()
-    allowlist = AllowlistMiddleware(settings.allowed_user_ids)
+    allowlist = AllowlistMiddleware(
+        settings.allowed_user_ids, allow_all_users=settings.allow_all_users
+    )
     throttle = ThrottleMiddleware(rate_limit_sec=settings.throttle_rate_sec)
     dp.message.middleware(allowlist)
     dp.callback_query.middleware(allowlist)
