@@ -292,7 +292,8 @@ async def test_throttle_prunes_stale_users():
         return "ok"
 
     middleware = ThrottleMiddleware(rate_limit_sec=0.4, max_users=4)
-    middleware._last_seen = {user_id: 0.0 for user_id in range(4)}
+    stale = time.monotonic() - middleware.retention_sec - 1.0
+    middleware._last_seen = {user_id: stale for user_id in range(4)}
     event = SimpleNamespace(from_user=SimpleNamespace(id=99))
     assert await middleware(handler, event, {}) == "ok"
     assert set(middleware._last_seen) == {99}
