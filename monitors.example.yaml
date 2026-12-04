@@ -1,0 +1,16 @@
+monitors:
+  - title: Public API Health
+    endpoint: "${PUBLIC_API_URL:-https://example.com/health}"
+    category: backend
+    interval_sec: 60
+    expected_status: 200
+    expected_text: "ok"
+    ssl_min_days: 14
+    verify_ssl: true
+    is_public: true
+    alert_threshold: 2
+  - title: Mainnet RPC Node
+    endpoint: "rpc://${RPC_HOST:-cloudflare-eth.com}"
+    category: web3
+    interval_sec: 120
+    alert_threshold: 2

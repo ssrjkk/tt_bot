@@ -6,19 +6,19 @@ Only the latest release is supported with security updates.
 
 ## Deployment Security
 
-- The SSRF guard allows only globally routable IPs and validates DNS inside the
-  connector; redirects are disabled.
-- Telegram access is fail-closed: while `ALLOWED_USER_IDS` is empty the bot refuses
-  every message and callback (`Доступ запрещён`), including events without a
-  `from_user`, and logs a warning at startup. There is no implicit public mode.
-- Open mode is opt-in only: `ALLOW_ALL_USERS=1` overrides a non-empty
-  `ALLOWED_USER_IDS` (the intersection is logged) and is refused together with
-  `ALLOW_PRIVATE_ENDPOINTS=true` — a bot that probes an intranet cannot serve anyone.
-- `AllowlistMiddleware` is registered on `message` and `callback_query` before
-  `ThrottleMiddleware` and before the router is included, so a foreign user never
-  reaches a handler.
-- `MAX_TASKS_PER_USER` and `MAX_QUEUE_SIZE` bound per-user and process-wide resource
-  usage. Keep `BOT_TOKEN` in the environment/secret store, never in the repository.
+- Telegram access is fail-closed: an empty `ALLOWED_USER_IDS` makes the bot refuse
+  every message and callback and log a warning at startup. There is no implicit
+  "public mode", and an event without `from_user` is refused too.
+- Open mode is opt-in only: `ALLOW_ALL_USERS=1` overrides any non-empty
+  `ALLOWED_USER_IDS`, so leave it unset unless the bot is meant to serve anyone.
+- `ALLOW_PRIVATE_ENDPOINTS=true` refuses to start unless `ALLOWED_USER_IDS` is
+  non-empty and `ALLOW_ALL_USERS` is unset — a private-network probe must never run
+  behind an open bot.
+- The allowlist runs on both `message` and `callback_query` channels before the
+  throttle middleware, so a foreign user never reaches a router.
+- MCP and webhook surfaces stay owner-scoped (`MCP_OWNER_USER_ID`, HMAC +
+  `ReplayGuard`); the allowlist does not widen them.
+- Keep `BOT_TOKEN` in the environment/secret store, never in the repository.
 
 ## Reporting a Vulnerability
 

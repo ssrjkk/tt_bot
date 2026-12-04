@@ -1,81 +1,120 @@
-# tt_bot — Self-hosted Telegram Chat-Ops Monitor
+# tt_bot v3.0 — Self-Hosted Telegram ChatOps & MCP Control Plane
 
 > **Языки:** [English](README.md) · [Русский](README.ru.md)
 
-Лёгкий self-hosted Telegram-бот для мониторинга HTTP/HTTPS, SSL-сертификатов и TCP-сервисов прямо из чата.
-Один Docker-контейнер, SQLite WAL, anti-rebinding SSRF guard, расписание, умные алерты, быстрые команды (`/add`, `/incidents`, `/status`, `/stats`), визуальная история аптайма и спарклайн задержек, SLA/P95 по каждому монитору и экспорт в CSV.
+Асинхронный self-hosted контрольный контур для проверок HTTP/HTTPS, срока TLS-сертификата,
+TCP-портов, JSON-RPC и JSON-контрактов плюс dead-man's-switch heartbeats. Всем этим
+управляют один чат в Telegram, HTTP-поверхность и MCP-сервер — дашборд, который нужно
+держать открытым, не нужен.
 
-**Сайт-блокнот (Блокнот / Чертёж + палитра `⌘K`):**
-- Лендинг: https://ssrjkk.github.io/tt_bot/
-
----
-
-**Сайт:** https://ssrjkk.github.io/tt_bot/
+**Лендинг:** https://ssrjkk.github.io/tt_bot/ · **Витрина:** https://ssrjkk.github.io/tt_bot/showcase/
 
 ## Скриншоты
 
-Сняты с опубликованного сайта в настоящем браузере (Chrome, 1440×900 и 390×844).
+Отрендерены из `docs/` этой же ветки headless Chromium по CDP. Git-blob хэш исходника и
+геометрия съёмки каждого файла лежат в `docs/proof-manifest.json` и сверяются в CI, поэтому
+скриншот не может незаметно разойтись со страницей, которую показывает.
 
 | Главная | Разделы |
 | --- | --- |
 | <img src="docs/screenshots/home.jpg" width="420" alt="tt_bot — главная страница"> | <img src="docs/screenshots/content.jpg" width="420" alt="tt_bot — разделы сайта"> |
 
-<p align="center"><img src="docs/screenshots/mobile.jpg" width="320" alt="tt_bot — мобильная версия"></p>
+<p align="center"><img src="docs/screenshots/mobile.jpg" width="320" alt="tt_bot — мобильная вёрстка"></p>
 
-## Возможности (v2.5)
+## Возможности v3.0.0
 
-- **Реальные HTTP/HTTPS, SSL и TCP-пробы (`src/probes.py`)**: проверка HTTP-кода, подстроки в теле (`expected_text`, до 64 КБ), срока действия TLS-сертификата (`ssl_min_days`) и TCP-портов.
-- **Anti-rebinding SSRF Guard (`_SafeResolver`)**: проверка IP внутри `aiohttp.TCPConnector` с `ttl_dns_cache=0` и `allow_redirects=False` (для intranet включается `ALLOW_PRIVATE_ENDPOINTS=true`).
-- **Фоновый планировщик (`MonitorScheduler`) + групповые действия**: авто-опрос каждые 1 / 5 / 15 мин, кнопки «Проверить все» и «Перепроверить упавшие» в `/incidents` и почасовая очистка старых логов.
-- **Дерево зависимостей и атрибуция причины**: `/link ID РОДИТЕЛЬ|-` связывает мониторы в цепочку (свой пользователь, без циклов, длина ≤ 12), `/tree` её рисует, `/impact ID` показывает зависимых сервисов и счётчики UP/DOWN/пауза, а `/recheck ID` ставит в очередь весь узел вместе с поддеревом. `/maintenance ID 30` открывает 30-минутное окно без алертов для узла и всех потомков через наследование, не останавливая пробы; независимые окна детей сохраняются. Если выше по дереву уже `failed`, падение ребёнка пишется как симптом (`execution_logs.suppressed` + `root_task_id`) и отдельный алерт не уходит — один упавший прокси не превращается в десять уведомлений. Когда верхний упавший корень восстанавливается, его прямые дети автоматически перепроверяются, и каждый выздоровевший ребёнок продолжает волну на следующий уровень.
-- **Атомарные пробы и доставка алертов.** Write-операции SQLite сериализованы, ручной запуск
-  использует ту же очередь, а incident/recovery state хранится явно. Подавленный порог не
-  теряется, ошибка Telegram оставляет уведомление pending, параллельные запуски одного
-  монитора объединяются.
-- **Строгий Telegram UI/UX**: живая сводка прямо в главном меню, `/add Название https://url [мин]`, 5-шаговый FSM с индикатором шага, карточка монитора с бейджем `UP` / `DOWN`, per-monitor SLA 24ч, шкалой аптайма из 10 последних проб, сменой приоритета/интервала/порога алертов (`1..3`) в один клик и умный fallback (если скинуть сырой URL в чат — бот сразу даст готовую команду `/add`).
-- **Безопасность и продакшен-гигиена**: `ThrottleMiddleware` (anti-flood), строгая SQL-изоляция по `user_id` (IDOR), `html.escape()`, санитайзер CSV Formula Injection (реестр и логи), структурированные JSON-логи (`LOG_FORMAT=json`) и авто-миграция БД с v1.x.
-
-## Переменные окружения
-
-| Переменная | По умолчанию | Описание |
-|---|---|---|
-| `BOT_TOKEN` | *(обязательно)* | Токен бота от `@BotFather` |
-| `DB_PATH` | `data/tt_bot.db` | Путь к файлу SQLite |
-| `WORKERS_COUNT` | `3` | Количество асинхронных воркеров |
-| `PROBE_TIMEOUT_SEC` | `10` | Таймаут одной проверки (сек) |
-| `SCHEDULER_TICK_SEC` | `15` | Интервал тика планировщика (сек) |
-| `ALLOW_PRIVATE_ENDPOINTS` | `false` | Разрешить приватные/локальные IP (`true` для intranet) |
-| `ALLOWED_USER_IDS` | пусто | Telegram ID через запятую. Fail-closed: пустой список отклоняет все сообщения и callback-и |
-| `ALLOW_ALL_USERS` | `false` | `1` — обслужять всех; перекрывает список и запрещён с `ALLOW_PRIVATE_ENDPOINTS=true` |
-| `MAX_TASKS_PER_USER` | `100` | Лимит мониторов одного пользователя |
-| `MAX_QUEUE_SIZE` | `1000` | Максимальная длина очереди проб |
-| `LOG_RETENTION_DAYS` | `30` | Срок хранения `execution_logs` (дней) |
-| `THROTTLE_RATE_SEC` | `0.4` | Anti-flood лимит на пользователя (сек, `0` — выкл.) |
-| `LOG_FORMAT` | `text` | Формат логов: `text` или `json` (включён в `docker-compose.yml`) |
+- **Модульный `src/`** — `core/`, `probes/`, `storage/`, `ingest/` и
+  `interfaces/{telegram,web,mcp,cli}`: один процесс asyncio, четыре транспортных адаптера.
+- **SQLite WAL с очередью одного писателя** — `isolation_level=None` и `BEGIN IMMEDIATE`,
+  взвешенные `probe_rollups_1h`, онлайн-бэкап `VACUUM INTO`, soft-delete, `audit_logs`,
+  автоматическая миграция `tasks` → `monitors` с v1/v2.
+- **Zero-trust пробы** — `SafeResolver` (`ttl_dns_cache=0`, CGNAT `100.64/10`, 6to4, Teredo,
+  IPv4-mapped), переход по редиректам снимает `Authorization`/`Cookie` на cross-origin и на
+  `POST → GET`, `SecretBox` AES-256-GCM с ротацией `kid` (`gen-key`, `reencrypt-secrets`),
+  `redact_url()` и `sanitize_csv_cell()`; срок сертификата читается из живого соединения без
+  привязки к локали, и нечитаемый срок считает пробу упавшей, а не пройденной.
+- **Дерево зависимостей и атрибуция причины** — `monitors.parent_id` и команды `/link`,
+  `/tree`, `/impact`, `/recheck`, `/maintenance`. Окно обслуживания предка глушит алерты
+  всего поддерева, пробы при этом продолжаются; падение ниже уже упавшего предка пишется как
+  симптом (`suppressed`, `root_task_id`) вместо второго алерта — один упавший прокси не
+  превращается в десять уведомлений. Когда верхний упавший корень восстанавливается, его
+  прямые дети перепроверяются автоматически, и каждый выздоровевший ребёнок продолжает волну
+  на следующий уровень. Порог срабатывания, незакрытый алерт и признак каскада хранятся в
+  строке монитора и переживают рестарт процесса.
+- **Командная поверхность** — `/add`, `/expect`, `/contract`, `/header`, `/public`, `/link`,
+  `/tree`, `/impact`, `/recheck`, `/maintenance`, `/incidents`, `/heartbeats`, `/hb_add`,
+  `/status`, `/stats`, `/export`, `/cancel`.
+- **Входящие интеграции** — Alertmanager (Bearer, потолок 100 событий, дедупликация по
+  `fingerprint`, автозакрытие), GitHub Actions (`ping` + HMAC + защита от повтора),
+  `cppload-workflow`, heartbeat-ссылки `/ping/{token}`, импорт Opsgenie, GitOps
+  `monitors.yaml` с `${VAR:-default}` и `managed_by`, BYOK AI-триаж.
+- **Интерфейсы** — Telegram-бот и Mini App (`/miniapp`), HTTP-контур (`/healthz`, `/status`,
+  приёмные вебхуки), MCP Streamable HTTP (`/mcp`, протокол `2026-07-28`) и CLI
+  (`python -m src.interfaces.cli`).
+- **Монохромный интерфейс** — подписи кнопок, карточки инцидентов и страницы витрины собраны
+  из текстовых глифов (`✓ ✗ · ▸ ‖ → ← ↻ █ ░ ⇄`): любой код-point со свойством `Emoji=Yes`
+  клиент Telegram рисует цветной картинкой, поэтому `tests/test_ui_glyphs.py` сверяет каждый
+  символ с таблицей Unicode `emoji-data.txt` и запрещает вариационные селекторы.
+- **Одна версия, один список настроек, один файл доказательств** — `BOT_VERSION` из
+  `src/core/version.py` единственный источник версии (тексты Telegram, карточка MCP,
+  `/healthz`, CLI, `server.json`, страницы `docs/`); `.env.example` — единственный список
+  переменных, сверяемый с `Settings`; `docs/proof-manifest.json` привязывает каждый
+  скриншот к HTML, из которого он отрендерен.
 
 ## Быстрый старт
 
 ```bash
 git clone https://github.com/ssrjkk/tt_bot.git
 cd tt_bot
-cp .env.example .env
-# Пропиши BOT_TOKEN в .env
+cp .env.example .env          # пропиши BOT_TOKEN от @BotFather
 docker compose up -d --build
 ```
 
-## Тесты и проверки качества (оффлайн CI)
+Без Docker:
 
 ```bash
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
-make lint
-make test
-make audit
+export BOT_TOKEN="replace_with_botfather_token"
+python -m src.main
 ```
 
----
+## Контроль доступа
 
-**SSRJKK** — [GitHub](https://github.com/ssrjkk/tt_bot) · [Landing](https://ssrjkk.github.io/tt_bot/)
+`ALLOWED_USER_IDS=42,7` — единственный способ попасть в бота, и он работает fail-closed:
+пока список пуст, `AllowlistMiddleware` отклоняет каждое сообщение и callback
+(`Доступ запрещён`) и пишет предупреждение в лог при старте. Открытый режим включается
+исключительно явным `ALLOW_ALL_USERS=1`: он перекрывает непустой список и запрещён вместе с
+`ALLOW_PRIVATE_ENDPOINTS=true` — бот, который опрашивает intranet, не может быть доступен
+всем.
 
-## Documentation
+## Переменные окружения
 
+`.env.example` перечисляет каждую переменную рядом с тем значением по умолчанию, которое
+подставляет код, а `tests/test_config_contract.py` краснеет при первом же расхождении —
+поэтому таблица здесь не дублируется. На режим безопасности влияют `ALLOWED_USER_IDS`,
+`ALLOW_ALL_USERS`, `ALLOW_PRIVATE_ENDPOINTS`, `ENCRYPTION_KEYS` и `MCP_API_TOKEN`.
+
+## Проверки (оффлайн CI)
+
+```bash
+make lint   # flake8 --max-complexity=10 --max-line-length=120, black --check
+make test   # pytest, --cov-fail-under=90, сокеты ограничены loopback
+make audit  # pip-audit --strict
+```
+
+GitHub Actions прогоняет те же шаги на Python 3.11 и 3.12 в окружении без унаследованных
+креденшелов: набор не дозванивается до реальных эндпоинтов и не читает токен, который не
+был задан в самой job.
+
+## Документация
+
+- [English README](README.md)
 - [Architecture](ARCHITECTURE.md)
+- [Security policy](SECURITY.md)
+- [Changelog](CHANGELOG.md)
+- [Исходники лендинга и витрины](docs/)
+
+## Лицензия
+
+MIT — см. [LICENSE](LICENSE).

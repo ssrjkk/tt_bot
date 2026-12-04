@@ -1,20 +1,24 @@
 <!doctype html>
 <!--
   Исходник социальной карточки docs/og-card.png (1200×630), а не страница сайта.
-  Рендер (тот же Chromium, что и на десктопе):
+  Её отдаёт og:image и на лендинге, и на витрине, поэтому версия и список
+  возможностей должны совпадать с кодом, а не с прошлым релизом.
 
-    chrome --headless=new --disable-gpu --hide-scrollbars \
-      --window-size=1200,630 --screenshot=docs/og-card.png docs/og-card.html
+  Рендер — headless Chromium через CDP: viewport 1200x630, scale 1, PNG,
+  снимок после document.fonts.ready. Пиксели гейтом не прочитать, поэтому
+  хэш этого файла лежит в docs/proof-manifest.json: правка без перерендера
+  красит tests/test_docs_claims.py.
 
-  Версия в карточке проверяется тем же гейтом, что и лендинг:
-  tests/test_probes.py::test_landing_page_version_claims_match_the_bot.
+  Версия проверяется тем же гейтом, что и остальные поверхности:
+  tests/test_core_version.py::test_every_version_claim_resolves_to_the_constant.
+  Знаки — тем же монохромным гейтом: tests/test_ui_glyphs.py.
 -->
 <html lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
   :root{
     --desk:#ebe4d4; --desk-dot:#d2c8b4; --paper:#fffdf7; --sheet-border:#bfb5a0;
@@ -22,7 +26,6 @@
     --pen:#1d4ed8; --red:#be123c; --green:#0d6e4f; --sticky-yellow:#fff199;
     --mono:'JetBrains Mono',ui-monospace,Consolas,monospace;
     --sans:'Inter',system-ui,-apple-system,sans-serif;
-    --hand:'Caveat','Comic Sans MS',cursive;
   }
   *{margin:0;padding:0;box-sizing:border-box}
   html,body{width:1200px;height:630px;overflow:hidden}
@@ -48,15 +51,15 @@
     font-family:var(--mono);font-weight:700;font-size:22px;color:var(--red);
     border:3px solid var(--red);padding:4px 14px;transform:rotate(-1.5deg);background:rgba(255,255,255,.6)
   }
-  h1{position:absolute;left:120px;top:118px;font-size:56px;line-height:1.06;font-weight:800;letter-spacing:-.02em}
+  h1{position:absolute;left:120px;top:118px;font-size:54px;line-height:1.06;font-weight:800;letter-spacing:-.02em}
   h1 .accent{color:var(--pen);border-bottom:5px solid var(--red);padding-bottom:2px}
-  .sub{position:absolute;left:120px;top:250px;font-size:23px;line-height:1.5;color:var(--muted)}
+  .sub{position:absolute;left:120px;top:252px;font-size:22px;line-height:1.5;color:var(--muted)}
   .sub b{color:var(--ink);font-weight:600}
   .bars{position:absolute;left:120px;top:318px;display:flex;align-items:center;gap:6px}
   .sq{width:22px;height:22px;background:var(--green)}
   .sq.bad{background:var(--red)}
   .sla{margin-left:14px;font-family:var(--mono);font-size:20px;color:var(--green);font-weight:600}
-  ul.rows{position:absolute;left:120px;top:360px;width:596px;list-style:none;font-family:var(--mono);font-size:20px}
+  ul.rows{position:absolute;left:120px;top:356px;width:596px;list-style:none;font-family:var(--mono);font-size:19px}
   ul.rows li{display:flex;align-items:center;gap:12px;height:34px}
   .box{width:22px;height:22px;border:2px solid var(--pen);display:flex;align-items:center;justify-content:center;
     color:var(--pen);font-size:15px;font-weight:700}
@@ -72,8 +75,8 @@
   .note::before{content:"";position:absolute;left:50%;top:-16px;transform:translateX(-50%);
     width:96px;height:26px;background:rgba(255,255,255,.55);border:1px solid rgba(17,24,39,.12)}
   .note h2{font-family:var(--mono);font-size:21px;color:var(--pen);letter-spacing:.03em;margin-bottom:14px}
-  .note li{list-style:none;font-size:19px;line-height:1.72;display:flex;gap:10px}
-  .note li::before{content:"•";color:var(--ink);font-weight:700}
+  .note li{list-style:none;font-size:19px;line-height:1.7;display:flex;gap:10px}
+  .note li::before{content:"·";color:var(--ink);font-weight:700}
   .handle{position:absolute;right:52px;bottom:26px;font-family:var(--mono);font-size:21px;color:var(--pen)}
 </style>
 </head>
@@ -83,17 +86,17 @@
       <span class="hole"></span><span class="hole"></span><span class="hole"></span>
       <span class="hole"></span><span class="hole"></span><span class="hole"></span>
     </div>
-    <div class="rev">+ REV 2.5 · SPEC-18 +</div>
+    <div class="rev">+ REV 3.0 · SPEC-18 · ZERO-CLS +</div>
 
     <div class="head">
       <span class="brand">tt_bot</span>
-      <span class="stamp">v2.5 · strict</span>
+      <span class="stamp">v3.0 · strict</span>
     </div>
 
-    <h1>Self-hosted Telegram<br><span class="accent">chat-ops monitor</span></h1>
+    <h1>Self-hosted Telegram<br><span class="accent">chat-ops control plane</span></h1>
 
     <p class="sub">
-      <b>HTTP/HTTPS · TCP · TLS/SSL · SSRF guard</b><br>
+      <b>HTTP/HTTPS · TCP · TLS/SSL · JSON-RPC · SSRF guard</b><br>
       /add · /link · /tree · /incidents · SQLite WAL
     </p>
 
@@ -101,25 +104,28 @@
       <span class="sq"></span><span class="sq"></span><span class="sq"></span><span class="sq"></span>
       <span class="sq bad"></span><span class="sq"></span><span class="sq"></span><span class="sq"></span>
       <span class="sq"></span><span class="sq"></span>
-      <span class="sla">99.1% SLA · SSL 84d</span>
+      <span class="sla">100.0% SLA · SSL 84d</span>
     </div>
 
     <ul class="rows">
       <li><span class="box">✓</span><span class="url">https://api.example.com/health</span><span class="ms">38 ms</span></li>
-      <li><span class="box">✓</span><span class="url">tcp://rpc-01.example.net:8545</span><span class="ms">64 ms</span></li>
+      <li><span class="box">✓</span><span class="url">rpc://rpc-01.example.net/eth</span><span class="ms">64 ms</span></li>
+      <li><span class="box">✓</span><span class="url">https://stage.example.com/contract</span><span class="ms">JSON OK</span></li>
       <li><span class="box no">✗</span><span class="url down">http://127.0.0.1:8080/admin</span><span class="ms bad">SSRF BLOCK</span></li>
       <li><span class="box no">✗</span><span class="url down">tcp://db-01.example.net:5432</span><span class="ms bad">симптом · #1</span></li>
     </ul>
 
     <div class="note">
-      <h2>PRODUCTION v2.5</h2>
+      <h2>PRODUCTION v3.0</h2>
       <ul>
         <li>Python 3.12 + aiogram 3</li>
-        <li>HTTP + TCP + SSL + /expect</li>
-        <li>_SafeResolver SSRF guard</li>
+        <li>Модульный src/ · interfaces</li>
+        <li>HTTP + TCP + SSL + RPC</li>
+        <li>Heartbeats + JSON contracts</li>
+        <li>SafeResolver + AES-256-GCM</li>
         <li>/link + /tree: алерт у причины</li>
-        <li>Throttle + IDOR + CSV guard</li>
-        <li>Sparkline + Maintenance UI</li>
+        <li>Alertmanager + HMAC</li>
+        <li>MCP HTTP + Mini App</li>
         <li>JSON logs · Docker non-root</li>
       </ul>
     </div>

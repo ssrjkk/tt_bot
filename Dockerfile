@@ -3,7 +3,9 @@ FROM python:3.12-slim
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    DB_PATH=/data/tt_bot.db
+    DB_PATH=/data/tt_bot.db \
+    HTTP_HOST=0.0.0.0 \
+    HTTP_PORT=8080
 
 RUN useradd --create-home --shell /usr/sbin/nologin botuser \
     && mkdir -p /data \
@@ -16,8 +18,9 @@ COPY --chown=botuser:botuser src/ ./src/
 
 USER botuser
 VOLUME ["/data"]
+EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD python -c "import os, sqlite3; p=os.getenv('DB_PATH','/data/tt_bot.db'); assert os.path.exists(p); sqlite3.connect(p).execute('SELECT 1').fetchone()"
+    CMD python -c "import os, urllib.request; p=os.getenv('HTTP_PORT') or os.getenv('PORT') or '8080'; urllib.request.urlopen(f'http://127.0.0.1:{p}/healthz', timeout=3)"
 
 CMD ["python", "-m", "src.main"]

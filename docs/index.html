@@ -3,19 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>tt_bot — Инженерный Telegram-монитор сервисов v2.5 — SSRJKK</title>
-<meta name="description" content="Self-hosted Telegram-бот для HTTP/HTTPS, SSL и TCP-мониторинга: anti-rebinding SSRF guard, /add, /incidents, дерево зависимостей (/link, /tree, /impact, /recheck, /maintenance) с атрибуцией причины, перепроверка упавших, SLA/P95, JSON-логи и CSV-отчёты.">
+<title>tt_bot v3.0 — ChatOps Control Plane &amp; MCP — SSRJKK</title>
+<meta name="description" content="Self-hosted Telegram-бот для HTTP/HTTPS, SSL и TCP-мониторинга: anti-rebinding SSRF guard, /add, /incidents, перепроверка упавших, SLA/P95, JSON-логи и CSV-отчёты.">
 <meta name="theme-color" content="#ede6d6">
 <link rel="canonical" href="https://ssrjkk.github.io/tt_bot/">
-<meta property="og:title" content="tt_bot v2.5 — Self-hosted Telegram Endpoint Monitor">
-<meta property="og:description" content="Реальные HTTP/TCP/SSL пробы, anti-rebinding SSRF guard, планировщик, /add, /incidents, дерево зависимостей с /impact и /recheck, подавлением симптомных алертов, SLA 24ч и SQLite WAL в одном Docker-контейнере.">
+<meta property="og:title" content="tt_bot v3.0 — Self-hosted Telegram Endpoint Monitor">
+<meta property="og:description" content="Реальные HTTP/TCP/SSL пробы, anti-rebinding SSRF guard, планировщик, /add, /incidents, SLA 24ч и SQLite WAL в одном Docker-контейнере.">
 <meta property="og:image" content="https://ssrjkk.github.io/tt_bot/og-card.png">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://ssrjkk.github.io/tt_bot/">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="https://ssrjkk.github.io/tt_bot/og-card.png">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"tt_bot","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, Docker, Python 3.11+","softwareVersion":"2.5.0","license":"https://opensource.org/licenses/MIT","url":"https://ssrjkk.github.io/tt_bot/","codeRepository":"https://github.com/ssrjkk/tt_bot","description":"Self-hosted Telegram bot for HTTP/HTTPS, SSL and TCP endpoint monitoring with anti-rebinding SSRF guard, scheduler, a monitor dependency tree that suppresses symptom alerts, SLA 24h and CSV export."}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"tt_bot","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, Docker, Python 3.11+","softwareVersion":"3.0.0","license":"https://opensource.org/licenses/MIT","url":"https://ssrjkk.github.io/tt_bot/","codeRepository":"https://github.com/ssrjkk/tt_bot","description":"Self-hosted Telegram bot for HTTP/HTTPS, SSL and TCP endpoint monitoring with anti-rebinding SSRF guard, scheduler, alerts, SLA 24h and CSV export."}
 </script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='4' y='3' width='24' height='26' rx='3' fill='%23fffdf7' stroke='%231d4ed8' stroke-width='2'/%3E%3Cline x1='10' y1='3' x2='10' y2='29' stroke='%23e16b79' stroke-width='1.6'/%3E%3Cpath d='M13 15l3 3 6-7' fill='none' stroke='%231d4ed8' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -525,7 +524,7 @@ html[data-theme="blueprint"] .cmdk-item:hover{color:#060e1d}
 @keyframes toastIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 
 
-/* ---------- Strict Top Telemetry Strip (v2.5) ---------- */
+/* ---------- Strict Top Telemetry Strip (v3.0) ---------- */
 .telemetry-strip{
   position:relative;z-index:4;
   display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
@@ -611,6 +610,7 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
   <a class="index-tab" href="#sketch" data-sec="sketch">01 Схема</a>
   <a class="index-tab" href="#checklist" data-sec="checklist">02 Прогон</a>
   <a class="index-tab" href="#start" data-sec="start">03 Деплой</a>
+  <a class="index-tab" href="./showcase/">04 Витрина →</a>
 </nav>
 
 <div class="stage" id="top">
@@ -620,7 +620,7 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
       <rect width="100%" height="100%" filter="url(#paperNoise)"/>
     </svg>
 
-    <div class="reg-meta" aria-hidden="true">+ REV 2.5 · SPEC-18 · ZERO-CLS +</div>
+    <div class="reg-meta" aria-hidden="true">+ REV 3.0 · SPEC-18 · ZERO-CLS +</div>
     <div class="margin-nums" aria-hidden="true" id="margin-nums"></div>
 
     <div class="holes" aria-hidden="true">
@@ -643,7 +643,7 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
     <header class="sheet-head">
       <a class="brand" href="./">
         <span class="brand-name">tt_bot</span>
-        <span class="rubber-stamp">v2.5 · strict</span>
+        <span class="rubber-stamp">v3.0 · strict</span>
       </a>
       <nav class="nav" aria-label="Навигация">
         <a class="nav-link" href="#sketch">Схема</a>
@@ -663,6 +663,9 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
         <button class="ctrl-pill" id="sound-toggle" type="button" aria-pressed="false" title="Тихий клик ручки">
           <span id="sound-label">SFX off</span>
         </button>
+        <a class="ctrl-pill" href="./showcase/" style="border-color:var(--pen);color:var(--pen)">
+          Витрина →
+        </a>
       </nav>
     </header>
 
@@ -680,9 +683,13 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
           </h1>
           <p class="lead">
             <code>tt_bot</code> — self-hosted бот для <span class="hl">реальных HTTP/HTTPS, SSL и TCP-проверок</span>.
-            Однострочное добавление <code>/add</code>, лента <code>/incidents</code> с ретраем упавших, дерево зависимостей <code>/link</code> + <code>/tree</code>, карта воздействия <code>/impact</code> и перепроверка поддерева <code>/recheck</code>, волна восстановления от корня к детям, окна обслуживания без алертов, где падение под мёртвым предком — симптом, а не десятый алерт, шкала <code>██░██</code>, anti-rebinding SSRF guard, <code>ThrottleMiddleware</code> и экспорт CSV без SaaS-подписок.
+            Однострочное добавление <code>/add</code>, лента <code>/incidents</code> с ретраем упавших, шкала <code>██░██</code>, anti-rebinding SSRF guard, <code>ThrottleMiddleware</code> и экспорт CSV без SaaS-подписок.
           </p>
           <div class="cta-row">
+            <a class="btn btn-ink" href="./showcase/">
+              <svg class="ic" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+              Открыть витрину-симулятор
+            </a>
             <a class="btn btn-paper" href="https://github.com/ssrjkk/tt_bot">
               <svg class="ic" viewBox="0 0 24 24"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
               GitHub репозиторий
@@ -698,19 +705,15 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
           </div>
         </div>
 
-        <aside class="sticky" aria-label="Спецификация v2.5">
+        <aside class="sticky" aria-label="Спецификация v3.0">
           <svg class="paperclip" viewBox="0 0 32 56" fill="none" aria-hidden="true">
             <path d="M10 18V42a8 8 0 0 0 16 0V12a6 6 0 0 0-12 0v26a3.5 3.5 0 0 0 7 0V16" stroke="#475569" stroke-width="2.6" stroke-linecap="round"/>
           </svg>
-          <p class="hand-note"><span>Что внутри v2.5:</span><span>✓</span></p>
+          <p class="hand-note"><span>Что внутри v3.0:</span><span>✓</span></p>
           <ul>
             <li><code>HTTP + TCP + SSL</code> + body check</li>
-            <li><code>_SafeResolver</code> anti-rebinding SSRF</li>
+            <li><code>SafeResolver</code> anti-rebinding SSRF</li>
             <li><code>/add</code>, <code>/incidents</code>, <code>Ретрай упавших</code></li>
-            <li><code>/link</code> + <code>/tree</code>: алерт у верхнего упавшего предка</li>
-            <li><code>/impact</code> — карта воздействия, <code>/recheck</code> — всё поддерево</li>
-            <li>Восстановление корня запускает волну детей</li>
-            <li><code>/maintenance</code> — окно без алертов на ветку</li>
             <li>SLA 24ч на карточке + порог алертов 1..3</li>
             <li><code>ThrottleMiddleware</code> + JSON-логи</li>
             <li>IDOR + HTML + CSV + fallback без тупиков</li>
@@ -730,16 +733,16 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
               <span>aiogram 3 · IDOR · anti-flood 0.4s</span>
             </button>
             <button class="sketch-node" type="button" aria-pressed="false" data-node="pool">
-              <b>2. WorkerPool</b>
-              <span>Queue · Run All · Retry Failed</span>
+              <b>2. MonitorScheduler</b>
+              <span>Run All · Retry Failed · Tick</span>
             </button>
             <button class="sketch-node" type="button" aria-pressed="false" data-node="prober">
-              <b>3. EndpointProber</b>
-              <span>HTTP · TCP · SSL · _SafeResolver</span>
+              <b>3. ProbeEngine</b>
+              <span>HTTP · TCP · SSL · RPC · SafeResolver</span>
             </button>
             <button class="sketch-node" type="button" aria-pressed="false" data-node="db">
               <b>4. SQLite WAL</b>
-              <span>auto-migrate · per-task SLA · P95</span>
+              <span>auto-migrate · per-monitor SLA · P95</span>
             </button>
             <button class="sketch-node" type="button" aria-pressed="false" data-node="alerts">
               <b>5. Scheduler + Alerts</b>
@@ -756,7 +759,7 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
             <circle cx="720" cy="9" r="4" fill="var(--red)"/>
           </svg>
           <p class="sketch-note" id="sketch-note">
-            <code>src/handlers.py + src/middlewares.py</code> — <code>ThrottleMiddleware</code> гасит спам-клики (0.4с), команды <code>/add</code>, <code>/status</code>, <code>/incidents</code>, <code>/link</code>, <code>/tree</code>, <code>/impact</code>, <code>/recheck</code>, <code>/maintenance</code> и все callback-и изолированы по <code>user_id</code>, а неизвестные URL получают мгновенную подсказку вместо молчания.
+            <code>src/interfaces/telegram/routers/ + middlewares.py</code> — <code>ThrottleMiddleware</code> гасит спам-клики (0.4с), команды <code>/add</code>, <code>/status</code>, <code>/incidents</code> и все callback-и изолированы по <code>user_id</code>, а неизвестные URL получают мгновенную подсказку вместо молчания.
           </p>
         </div>
 
@@ -764,17 +767,19 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
           <button class="sticky sky sticky-interactive" type="button" aria-expanded="false">
             <p class="hand-note"><span>HTTP + SSL + TCP</span><span class="sticky-hint">код ↻</span></p>
             <h3>Реальные пробы + сертификат</h3>
-            <p>Проверка HTTP-кода, подстроки тела (до 64 КБ), срока TLS-сертификата и TCP-портов.</p>
-            <div class="sticky-code">if ssl_days is not None and ssl_days &lt; ssl_min_days:
-    return False, ssl_days, f"SSL истекает через {ssl_days} дн."</div>
+            <p>Проверка HTTP-кода, подстроки тела (до 64 КБ), срока TLS-сертификата и TCP-портов. Нечитаемый срок — это падение пробы, а не «всё хорошо».</p>
+            <div class="sticky-code">if must_read_ssl and ssl_days is None:
+    return False, f"Срок SSL недоступен: {ssl_error}"
+if ssl_days is not None and ssl_days &lt; ssl_min_days:
+    return False, f"SSL истекает через {ssl_days} дн."</div>
           </button>
 
           <button class="sticky mint sticky-interactive" type="button" aria-expanded="false">
             <p class="hand-note"><span>Anti-rebinding SSRF</span><span class="sticky-hint">код ↻</span></p>
-            <h3>_SafeResolver в TCPConnector</h3>
-            <p>Проверка приватных IP на этапе резолва внутри <code>aiohttp</code> с <code>ttl_dns_cache=0</code> и отключёнными редиректами.</p>
+            <h3>SafeResolver в TCPConnector</h3>
+            <p>Проверка приватных IP на этапе резолва внутри <code>aiohttp</code> с <code>ttl_dns_cache=0</code> и ручной проверкой до 5 редиректов.</p>
             <div class="sticky-code">connector = aiohttp.TCPConnector(
-    resolver=_SafeResolver(allow_private=False),
+    resolver=SafeResolver(allow_private=False),
     ttl_dns_cache=0,
 )</div>
           </button>
@@ -783,7 +788,7 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
             <p class="hand-note"><span>Zero-trust + JSON</span><span class="sticky-hint">код ↻</span></p>
             <h3>IDOR, CSV и Observability</h3>
             <p>SQL-фильтр по <code>user_id</code>, санитайзер CSV-формул и структурированные JSON-логи для Docker/Loki.</p>
-            <div class="sticky-code">SELECT * FROM tasks WHERE id = ? AND user_id = ?
+            <div class="sticky-code">SELECT * FROM monitors WHERE id = ? AND user_id = ?
 # LOG_FORMAT=json -&gt; {"ts":...,"level":"INFO"}</div>
           </button>
         </div>
@@ -828,7 +833,7 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
               </button>
             </div>
             <p class="hand-log" id="hand-log" aria-live="polite">
-              Локальная симуляция AsyncWorkerPool (без реальных сетевых запросов из браузера).
+              Локальная симуляция MonitorScheduler (без реальных сетевых запросов из браузера).
             </p>
           </div>
 
@@ -897,9 +902,10 @@ docker compose up -d --build</pre>
           <path d="M9 26c3-7 7-13 13-15 3-1 6 0 7 2l4 1-4 2c-1 5-4 10-10 12l-4 3-2-3-4-2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
           <circle cx="24" cy="14" r="1.4" fill="currentColor"/>
         </svg>
-        ssrjkk · tt_bot v2.5 · MIT
+        ssrjkk · tt_bot v3.0 · MIT
       </span>
       <span>
+        <a href="./showcase/">Интерактивная витрина</a> ·
         <a href="https://github.com/ssrjkk/tt_bot">GitHub</a> ·
         <a href="https://github.com/ssrjkk/tt_bot/blob/main/ARCHITECTURE.md">Architecture</a>
       </span>
@@ -916,7 +922,7 @@ docker compose up -d --build</pre>
       <span class="kbd">ESC</span>
     </div>
     <ul class="cmdk-list" id="cmdk-list"></ul>
-    <div class="cmdk-foot"><span>↑↓ навигация · Enter выбор</span><span>tt_bot v2.5 palette</span></div>
+    <div class="cmdk-foot"><span>↑↓ навигация · Enter выбор</span><span>tt_bot v3.0 palette</span></div>
   </div>
 </div>
 
@@ -935,7 +941,7 @@ docker compose up -d --build</pre>
       <div class="hk-row"><span>Инспектор узлов 1–5</span><span class="kbd">1 – 5</span></div>
       <div class="hk-row"><span>Эта шпаргалка</span><span class="kbd">?</span></div>
     </div>
-    <div class="cmdk-foot"><span>Навигация без мыши · Zero-CLS</span><span>tt_bot v2.5</span></div>
+    <div class="cmdk-foot"><span>Навигация без мыши · Zero-CLS</span><span>tt_bot v3.0</span></div>
   </div>
 </div>
 
@@ -1063,11 +1069,11 @@ docker compose up -d --build</pre>
 
   /* Architecture sketch notes */
   const SKETCH_NOTES = {
-    router: '<code>src/handlers.py + src/middlewares.py</code> — <code>ThrottleMiddleware</code> гасит спам-клики (0.4с), команды <code>/add</code>, <code>/status</code>, <code>/incidents</code>, <code>/link</code>, <code>/tree</code>, <code>/impact</code>, <code>/recheck</code>, <code>/maintenance</code> и все callback-и изолированы по <code>user_id</code>, а неизвестные URL получают мгновенную подсказку вместо молчания.',
-    pool: '<code>src/services.py → AsyncWorkerPool</code> — дедупликация очереди <code>_in_flight</code>, параллельный запуск <code>Проверить все</code> и <code>Перепроверить упавшие</code>, изоляция падений пробника и <code>stop(drain_timeout=10)</code>.',
-    prober: '<code>src/probes.py → EndpointProber</code> — <code>_SafeResolver</code> блокирует приватные IP и DNS rebinding (<code>ttl_dns_cache=0</code>), проверяет HTTP-код, подстроку ответа (до 64 КБ), срок SSL-сертификата и TCP-порты.',
-    db: '<code>src/database.py → DatabaseRepository</code> — SQLite WAL + <code>busy_timeout=5000</code>, авто-миграция схемы v1 → v2.5, дерево <code>tasks.parent_id</code> с атрибуцией <code>logs.root_task_id/suppressed</code> и BFS-картой воздействия <code>/impact</code>, каскадом восстановления от корня к детям, окнами обслуживания <code>maintenance_until</code>, per-monitor SLA 24ч, история 10 проверок (<code>██░██</code>) и P95.',
-    alerts: '<code>src/services.py → MonitorScheduler + src/main.py</code> — авто-опрос каждые 1/5/15 мин, настраиваемый порог алертов (1..3 ошибки) в карточке и уведомление о восстановлении.'
+    router: '<code>src/interfaces/telegram/routers/ + middlewares.py</code> — <code>ThrottleMiddleware</code> гасит спам-клики (0.4с), команды <code>/add</code>, <code>/status</code>, <code>/incidents</code>, дерево (<code>/link</code>, <code>/tree</code>, <code>/impact</code>, <code>/recheck</code>, <code>/maintenance</code>) и все callback-и изолированы по <code>user_id</code>, а неизвестные URL получают мгновенную подсказку вместо молчания.',
+    pool: '<code>src/core/scheduler.py → MonitorScheduler</code> — семафор <code>max_concurrent=30</code>, дедупликация в <code>_runs</code>, параллельный запуск <code>Проверить все</code> и <code>Перепроверить упавшие</code>, каскад и <code>/recheck</code> заводят поддерево отсоединёнными прогонами (<code>pending_runs</code>), изоляция падений пробника и корректное завершение через <code>stop()</code>.',
+    prober: '<code>src/probes/engine.py → ProbeEngine</code> — <code>SafeResolver</code> блокирует приватные IP и DNS rebinding (<code>ttl_dns_cache=0</code>), проверяет HTTP-код, подстроку ответа (до 64 КБ), TCP-порты и Web3 JSON-RPC; срок TLS-сертификата читается из живого соединения без привязки к локали, и нечитаемый срок считается падением пробы.',
+    db: '<code>src/storage/sqlite_repo.py → SQLiteRepository</code> — SQLite WAL + <code>busy_timeout=5000</code>, авто-миграция схемы v1 → v3.0, per-monitor SLA 24ч, история 10 проверок (<code>██░██</code>) и P95.',
+    alerts: '<code>src/core/scheduler.py + src/core/incident_engine.py</code> — авто-опрос каждые 1/5/15 мин, настраиваемый порог алертов (1..3 ошибки) в карточке и уведомление о восстановлении.'
   };
   const sketchNote = document.getElementById("sketch-note");
   document.querySelectorAll(".sketch-node").forEach(btn => {
@@ -1154,7 +1160,7 @@ docker compose up -d --build</pre>
       const strip = it.hist.slice(-10).map(v => `<i class="${v ? 'ok' : 'fail'}"></i>`).join("");
       const isSel = it.id === selectedId;
       const proto = it.ep.startsWith("tcp://") ? "TCP handshake (validated IP)" : "HTTP GET (allow_redirects=False) + TLS cert";
-      const ssrfStatus = /(127\.0\.0\.1|localhost|10\.|169\.254|::1)/i.test(it.ep) ? "BLOCKED (_SafeResolver)" : "PASS (public IP)";
+      const ssrfStatus = /(127\.0\.0\.1|localhost|10\.|169\.254|::1)/i.test(it.ep) ? "BLOCKED (SafeResolver)" : "PASS (public IP)";
       return `<li class="pen-item${isSel ? ' selected' : ''}" data-state="${it.state}">
         <button class="pen-row-btn" type="button" data-select="${it.id}" aria-expanded="${isSel}">
           <span class="check-box" aria-hidden="true">${glyph(it.state)}</span>
@@ -1227,7 +1233,7 @@ docker compose up -d --build</pre>
     running = true;
     items.forEach(it => { it.state = "checking"; });
     render();
-    logEl.textContent = `AsyncWorkerPool: 3 воркера проверяют ${items.length} эндпоинтов…`;
+    logEl.textContent = `MonitorScheduler: 3 воркера проверяют ${items.length} эндпоинтов…`;
 
     const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const stepDelay = reduced ? 0 : 190;
@@ -1287,10 +1293,7 @@ docker compose up -d --build</pre>
   const padInput = document.getElementById("pad-input");
   function addCustomEndpoint(raw){
     const val = raw.trim();
-    if(!val){
-      showToast("Сначала впиши эндпоинт: https://my-api.io/health или tcp://db:5432", "err");
-      return;
-    }
+    if(!val) return;
     const ep = val.includes("://") ? val : `https://${val}`;
     const cat = ep.startsWith("tcp://") ? "devops" : "backend";
     const id = nextId++;
@@ -1340,31 +1343,13 @@ docker compose up -d --build</pre>
 
   function copyDeploy(){
     const label = document.getElementById("copy-label");
-    const ok = () => {
-      label.textContent = "Скопировано ✓";
-      showToast("Команда скопирована в буфер", "ok");
-      playTick(720, 0.05);
-      setTimeout(() => { label.textContent = "Скопировать"; }, 1800);
-    };
-    const fail = () => showToast("Буфер недоступен — выдели команду и скопируй вручную", "err");
-    const legacy = (text) => {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.style.position = "fixed";
-      ta.style.top = "-1000px";
-      document.body.appendChild(ta);
-      ta.select();
-      let copied = false;
-      try { copied = document.execCommand("copy"); } catch (_e) { copied = false; }
-      ta.remove();
-      if (copied) ok(); else fail();
-    };
-    const text = codeBlock.textContent;
     if(navigator.clipboard && navigator.clipboard.writeText){
-      navigator.clipboard.writeText(text).then(ok, () => legacy(text));
-    } else {
-      legacy(text);
+      navigator.clipboard.writeText(codeBlock.textContent).then(() => {
+        label.textContent = "Скопировано ✓";
+        showToast("Команда скопирована в буфер", "ok");
+        playTick(720, 0.05);
+        setTimeout(() => { label.textContent = "Скопировать"; }, 1800);
+      });
     }
   }
   document.getElementById("copy-btn").addEventListener("click", copyDeploy);
@@ -1383,6 +1368,7 @@ docker compose up -d --build</pre>
     {label:"Смоделировать SSRF-атаку (127.0.0.1)", hint:"SSRF", run:() => { document.getElementById("checklist").scrollIntoView(); addCustomEndpoint("http://127.0.0.1:8080/admin"); }},
     {label:"Смоделировать истекающий SSL (5 дн.)", hint:"TLS", run:() => { document.getElementById("checklist").scrollIntoView(); addCustomEndpoint("https://expiring-ssl.example/health"); }},
     {label:"Скопировать команду запуска Docker", hint:"copy", run:copyDeploy},
+    {label:"Открыть интерактивную витрину-симулятор", hint:"/showcase/", run:() => { window.location.href = "./showcase/"; }},
     {label:"Открыть репозиторий на GitHub", hint:"github", run:() => { window.open("https://github.com/ssrjkk/tt_bot", "_blank", "noopener"); }}
   ];
 

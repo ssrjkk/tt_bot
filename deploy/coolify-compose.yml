@@ -1,0 +1,18 @@
+services:
+  tt_bot:
+    image: ghcr.io/ssrjkk/tt_bot:latest
+    restart: unless-stopped
+    environment:
+      BOT_TOKEN: "${BOT_TOKEN}"
+      DB_PATH: /data/tt_bot.db
+      HTTP_PORT: "8080"
+      LOG_FORMAT: json
+      ENCRYPTION_KEYS: "${ENCRYPTION_KEYS}"
+      MCP_API_TOKEN: "${MCP_API_TOKEN}"
+      MCP_OWNER_USER_ID: "${MCP_OWNER_USER_ID}"
+      ALERTMANAGER_BEARER_TOKEN: "${ALERTMANAGER_BEARER_TOKEN}"
+    volumes:
+      - tt_bot_data:/data
+
+volumes:
+  tt_bot_data:

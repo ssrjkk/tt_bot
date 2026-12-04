@@ -11,6 +11,10 @@ U+20E3 превращает цифру, # и * в keycap-пиктограмму.
 цифр, # и *: они попадают в список только как компоненты keycap, а keycap
 закрыт запретом на U+20E3. Таблица проверяется отдельным тестом, чтобы её
 правка ради зелёного CI была красной.
+
+Поверхности в v3 лежат в `src/` рекурсивно (модульная архитектура) и среди них
+есть HTML — `src/interfaces/web/miniapp.html`, — поэтому обход не может быть
+плоским, как в монолитной ветке.
 """
 
 import html
@@ -43,8 +47,11 @@ _FORBIDDEN = {
     "\ufe0f": "VARIATION SELECTOR-16 (просит emoji-представление)",
 }
 
+SRC_DIRS = ("src",)
+SRC_SUFFIXES = (".py", ".html")
 DOCS_SURFACES = (
     "docs/index.html",
+    "docs/showcase/index.html",
     "docs/og-card.html",
     "docs/DESIGN.md",
 )
@@ -52,10 +59,12 @@ DOCS_SURFACES = (
 
 def _ui_surfaces():
     """Каждый модуль бота плюс страницы витрины: новый файл не ускользнёт."""
-    modules = sorted(
-        p.relative_to(ROOT).as_posix() for p in (ROOT / "src").glob("*.py")
-    )
-    return tuple(modules) + DOCS_SURFACES
+    modules = []
+    for base in SRC_DIRS:
+        for path in (ROOT / base).rglob("*"):
+            if path.is_file() and path.suffix in SRC_SUFFIXES:
+                modules.append(path.relative_to(ROOT).as_posix())
+    return tuple(sorted(modules)) + DOCS_SURFACES
 
 
 def _emoji_table():
@@ -83,18 +92,18 @@ def test_pictogram_table_is_the_unicode_emoji_property():
         assert ord(emoji) in codes, emoji
     # Монохромная типографика, которой гейт разрешает оставаться.
     for glyph in (
-        "\u2713",
-        "\u2717",
-        "\u00b7",
-        "\u2026",
-        "\u25b8",
-        "\u2016",
-        "\u2192",
-        "\u21bb",
-        "\u2588",
-        "\u2591",
-        "\u25a1",
-        "\u2318",
+        "✓",
+        "✗",
+        "·",
+        "…",
+        "▸",
+        "‖",
+        "→",
+        "↻",
+        "█",
+        "░",
+        "□",
+        "⌘",
     ):
         assert ord(glyph) not in codes, glyph
 

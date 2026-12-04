@@ -1,18 +1,22 @@
 ---
-description: Core engineering, security, testing, and strict notebook-design rules for tt_bot v2.3
+description: Core engineering, security, testing, and strict notebook-design rules for tt_bot v3.0
 globs: ["src/**/*.py", "tests/**/*.py", "docs/**/*"]
 alwaysApply: true
 ---
 
-# tt_bot v2.3 Engineering Rules
+# tt_bot v3.0 Engineering Rules
 
 ## Architecture & Security Invariants
-- Never bypass `EndpointProber` / `_SafeResolver` anti-rebinding SSRF protection unless `ALLOW_PRIVATE_ENDPOINTS=true` is explicitly set.
-- Every task or log query/mutation in `src/database.py` and `src/handlers.py` MUST enforce ownership via `user_id` (IDOR guard).
+- Never bypass `ProbeEngine` / `SafeResolver` anti-rebinding SSRF protection (`ttl_dns_cache=0`, RFC1918/loopback/CGNAT `100.64/10`/6to4 `192.88.99/24`/Teredo/IPv4-mapped) unless `ALLOW_PRIVATE_ENDPOINTS=true`.
+- Cross-origin HTTP redirects MUST strip `Authorization`, `Cookie`, `X-Api-Key`, and `Proxy-Authorization`, and reset `POST -> GET` (dropping body headers) on 301/302/303.
+- Every monitor/incident/heartbeat query or mutation MUST enforce ownership via `user_id` / `workspace_id` (IDOR guard).
+- Every URL rendered in Telegram alerts, CSV, MCP, `/status`, or AI triage MUST pass through `redact_url()`.
 - Every user-controlled string rendered with `parse_mode="HTML"` MUST pass through `html.escape()`.
-- Every CSV export MUST neutralize formula prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`) via `_sanitize_csv_cell()`.
-- Every inline button `callback_data` in `src/keyboards.py` MUST have a matching handler in `src/handlers.py`.
-- Keep `ThrottleMiddleware` registered on messages and callbacks, and keep `fallback_message` registered LAST on `router`.
+- Every CSV export MUST neutralize formula prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`) via `sanitize_csv_cell()`.
+- `SQLiteRepository` MUST use `isolation_level=None` + explicit `BEGIN IMMEDIATE`, Single-Writer Batch Queue, weighted `probe_rollups_1h` with `MAX(1, ...)`, and `VACUUM INTO` backups.
+- MCP Streamable HTTP (`2026-07-28`) MUST validate `Origin` (403) BEFORE `request.json()`, return `405` on `GET /mcp`, sanitize `Mcp-Session-Id` before `.strip()`, and bind tokens to `MCP_OWNER_USER_ID`.
+- Webhooks MUST fail closed (`503`) when secret is unset, cap Alertmanager batches at 100 (`413`), and guard replays via `ReplayGuard`.
+- Every inline button `callback_data` in `src/interfaces/telegram/keyboards.py` MUST have a matching handler in `src/interfaces/telegram/routers/*.py`; `common.router` MUST be registered LAST.
 
 ## Code Quality & Offline CI
 - Keep McCabe complexity `<= 10` (`flake8 --max-complexity=10 --max-line-length=120`).
@@ -21,4 +25,4 @@ alwaysApply: true
 
 ## Frontend (`docs/`)
 - Preserve the strict tactile notebook + blueprint identity defined in `docs/DESIGN.md` (hard 2px borders, index tabs, ⌘K command palette, toasts, Zero-CLS static HTML, no React bundler).
-- Keep SEO metadata (`canonical`, `og:url`, `og:image`, `twitter:card`, single `<h1>`, `sitemap.xml`, `robots.txt`) valid on every page.
+- Keep `<title> <= 70` chars and valid SEO metadata on every page (`docs/og-card.png` 1200×630).
