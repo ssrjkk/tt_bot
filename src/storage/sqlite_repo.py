@@ -14,6 +14,7 @@ from src.core.models import (
     HeartbeatDTO,
     IncidentDTO,
     MonitorDTO,
+    ProbeAlertState,
     UserDTO,
 )
 from src.core.ssrf import redact_url
@@ -21,6 +22,10 @@ from src.core.ssrf import redact_url
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 4
+
+# В батче живёт только строка журнала: она массовая. Строку монитора пишем
+# сразу — из неё читают статус атрибуция первопричины и планировщик.
+QueuedProbe = Tuple[int, ExecutionLogDTO]
 
 # Глубина цепи `parent_id`, которую движок ещё считает деревом, а не циклом.
 MAX_TREE_DEPTH = 12
@@ -54,6 +59,11 @@ _MONITOR_MIGRATIONS = (
     # ограничения, а самосвязь проверяется в set_monitor_parent.
     ("parent_id", "INTEGER"),
     ("maintenance_until", "TEXT"),
+    # Состояние алерта живёт в строке монитора: рестарт процесса не должен
+    # ни порождать второй инцидент, ни терять недоотправленное уведомление.
+    ("incident_active", "INTEGER NOT NULL DEFAULT 0"),
+    ("pending_alert", "TEXT"),
+    ("cascade_pending", "INTEGER NOT NULL DEFAULT 0"),
 )
 
 _EXECUTION_LOG_MIGRATIONS = (
@@ -108,6 +118,9 @@ def _row_to_monitor(row: aiosqlite.Row) -> MonitorDTO:
         deleted_at=row["deleted_at"],
         parent_id=row["parent_id"],
         maintenance_until=row["maintenance_until"],
+        incident_active=bool(row["incident_active"]),
+        pending_alert=row["pending_alert"],
+        cascade_pending=bool(row["cascade_pending"]),
     )
 
 
@@ -175,8 +188,8 @@ class SQLiteRepository:
         self.max_tasks_per_user = max(1, int(max_tasks_per_user))
         self._conn: Optional[aiosqlite.Connection] = None
         self._write_lock = asyncio.Lock()
-        self._batch_queue: asyncio.Queue[Tuple[int, bool, ExecutionLogDTO]] = (
-            asyncio.Queue(maxsize=max(1, int(max_queue_size)))
+        self._batch_queue: asyncio.Queue[QueuedProbe] = asyncio.Queue(
+            maxsize=max(1, int(max_queue_size))
         )
         self._writer_task: Optional[asyncio.Task[None]] = None
         self._stop_writer = asyncio.Event()
@@ -267,6 +280,9 @@ class SQLiteRepository:
                 last_checked_at TEXT,
                 parent_id INTEGER,
                 maintenance_until TEXT,
+                incident_active INTEGER NOT NULL DEFAULT 0,
+                pending_alert TEXT,
+                cascade_pending INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 deleted_at TEXT
@@ -486,7 +502,7 @@ class SQLiteRepository:
                 except asyncio.TimeoutError:
                     pass
 
-    def _restore_batch(self, batch: List[Tuple[int, bool, ExecutionLogDTO]]) -> None:
+    def _restore_batch(self, batch: List[QueuedProbe]) -> None:
         while not self._batch_queue.empty():
             batch.append(self._batch_queue.get_nowait())
         for item in batch:
@@ -503,7 +519,7 @@ class SQLiteRepository:
         if self._conn is None:
             return 0
         async with self._write_lock:
-            batch: List[Tuple[int, bool, ExecutionLogDTO]] = []
+            batch: List[QueuedProbe] = []
             while not self._batch_queue.empty():
                 batch.append(self._batch_queue.get_nowait())
             if not batch:
@@ -511,8 +527,8 @@ class SQLiteRepository:
             db = self._db()
             await db.execute("BEGIN IMMEDIATE")
             try:
-                for mon_id, ok, log_dto in batch:
-                    await self._apply_probe_write(db, mon_id, ok, log_dto)
+                for mon_id, log_dto in batch:
+                    await self._apply_probe_write(db, mon_id, log_dto)
                 await db.execute("COMMIT")
             except Exception:
                 try:
@@ -522,11 +538,45 @@ class SQLiteRepository:
                 raise
         return len(batch)
 
+    async def _apply_monitor_state(
+        self,
+        monitor_id: int,
+        ok: bool,
+        alert_state: Optional[ProbeAlertState],
+        now: str,
+    ) -> None:
+        """Состояние монитора после проверки — вне очереди батча."""
+        new_status = "completed" if ok else "failed"
+        fail_expr = "0" if ok else "consecutive_failures + 1"
+        sql = f"""
+            UPDATE monitors
+            SET status = ?, consecutive_failures = {fail_expr},
+                last_checked_at = ?, updated_at = ?
+            """
+        params: List[Any] = [new_status, now, now]
+        if alert_state is not None:
+            sql += ", incident_active = ?, pending_alert = ?, cascade_pending = ?"
+            params += [
+                int(alert_state.incident_active),
+                alert_state.pending_alert,
+                int(alert_state.cascade_pending),
+            ]
+        sql += " WHERE id = ?"
+        params.append(monitor_id)
+        async with self._write_lock:
+            db = self._db()
+            await db.execute("BEGIN IMMEDIATE")
+            try:
+                await db.execute(sql, tuple(params))
+                await db.execute("COMMIT")
+            except Exception:
+                await db.execute("ROLLBACK")
+                raise
+
     async def _apply_probe_write(
         self,
         db: aiosqlite.Connection,
         monitor_id: int,
-        ok: bool,
         log_dto: ExecutionLogDTO,
     ) -> None:
         now = log_dto.executed_at or _now_iso()
@@ -549,17 +599,6 @@ class SQLiteRepository:
                 log_dto.root_monitor_id,
                 now,
             ),
-        )
-        new_status = "completed" if ok else "failed"
-        fail_expr = "0" if ok else "consecutive_failures + 1"
-        await db.execute(
-            f"""
-            UPDATE monitors
-            SET status = ?, consecutive_failures = {fail_expr},
-                last_checked_at = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (new_status, now, now, monitor_id),
         )
 
     async def upsert_user(self, user: UserDTO) -> UserDTO:
@@ -959,12 +998,69 @@ class SQLiteRepository:
         row = await cur.fetchone()
         return int(row[0]) if row else 0
 
+    async def clear_pending_alert(
+        self, monitor_id: int, user_id: int, expected: str
+    ) -> bool:
+        """Снять сигнал только если не отправлен до сих пор тот же самый.
+
+        Compare-and-clear нужен потому, что между сборкой уведомления и его
+        отправкой новая проверка успевает выставить уже другой pending_alert;
+        слепой NULL перечеркнул бы ещё не отправленный сигнал.
+        """
+        now = _now_iso()
+        async with self._write_lock:
+            db = self._db()
+            await db.execute("BEGIN IMMEDIATE")
+            try:
+                cur = await db.execute(
+                    "UPDATE monitors SET pending_alert = NULL, updated_at = ? "
+                    "WHERE id = ? AND (user_id = ? OR workspace_id = ?) "
+                    "AND pending_alert = ?",
+                    (now, monitor_id, user_id, user_id, expected),
+                )
+                await db.execute("COMMIT")
+            except Exception:
+                await db.execute("ROLLBACK")
+                raise
+        return cur.rowcount > 0
+
+    async def set_monitor_cascade_pending(
+        self, monitor_id: int, user_id: int, value: bool
+    ) -> bool:
+        """Флаг «детьми ещё надо заняться»: переживает рестарт процесса."""
+        now = _now_iso()
+        async with self._write_lock:
+            db = self._db()
+            await db.execute("BEGIN IMMEDIATE")
+            try:
+                cur = await db.execute(
+                    "UPDATE monitors SET cascade_pending = ?, updated_at = ? "
+                    "WHERE id = ? AND (user_id = ? OR workspace_id = ?) "
+                    "AND deleted_at IS NULL",
+                    (int(value), now, monitor_id, user_id, user_id),
+                )
+                await db.execute("COMMIT")
+            except Exception:
+                await db.execute("ROLLBACK")
+                raise
+        return cur.rowcount > 0
+
     async def record_probe_outcome(
-        self, monitor_id: int, ok: bool, log_dto: ExecutionLogDTO
+        self,
+        monitor_id: int,
+        ok: bool,
+        log_dto: ExecutionLogDTO,
+        alert_state: Optional[ProbeAlertState] = None,
     ) -> None:
+        # Строку монитора пишем сразу: атрибуция первопричины и окно
+        # maintenance читают статус, и задержка батча сделала бы упавший
+        # предок «живым» на время накопления очереди.
+        await self._apply_monitor_state(
+            monitor_id, ok, alert_state, log_dto.executed_at or _now_iso()
+        )
         try:
             await asyncio.wait_for(
-                self._batch_queue.put((monitor_id, ok, log_dto)),
+                self._batch_queue.put((monitor_id, log_dto)),
                 QUEUE_PUT_TIMEOUT_SEC,
             )
         except asyncio.TimeoutError:

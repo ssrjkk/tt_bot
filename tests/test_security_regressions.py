@@ -192,6 +192,10 @@ async def test_incident_alert_escapes_user_controlled_html(repo):
         )
     )
     monitor = await repo.get_monitor_by_id(mid, user_id=42)
+    # Состояние выставляет планировщик до вызова движка: порог пройден,
+    # сигнал ещё не отправлен.
+    monitor.consecutive_failures = 1
+    monitor.pending_alert = "incident"
     engine = IncidentEngine(repo=repo, batcher=Batcher())
     await engine.process_probe_outcome(
         monitor,

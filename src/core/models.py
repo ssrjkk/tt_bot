@@ -47,9 +47,25 @@ class MonitorDTO:
     deleted_at: Optional[str] = None
     parent_id: Optional[int] = None
     maintenance_until: Optional[str] = None
+    incident_active: bool = False
+    pending_alert: Optional[str] = None
+    cascade_pending: bool = False
 
     def effective_workspace_id(self) -> int:
         return self.workspace_id if self.workspace_id is not None else self.user_id
+
+
+@dataclass(frozen=True)
+class ProbeAlertState:
+    """Состояние алерта после одной проверки.
+
+    Передаётся целиком или не передаётся вовсе: отсутствия объекта достаточно,
+    чтобы не трогать колонки, отдельного «не меняю» для pending_alert нет.
+    """
+
+    incident_active: bool = False
+    pending_alert: Optional[str] = None
+    cascade_pending: bool = False
 
 
 @dataclass

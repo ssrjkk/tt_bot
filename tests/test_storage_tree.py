@@ -288,7 +288,7 @@ async def test_saturated_outcome_queue_drops_row_instead_of_hanging(
     await repo.init_db()
     try:
         monitor_id = await _create(repo, "Node")
-        await repo._batch_queue.put((monitor_id, True, _log(monitor_id, 1)))
+        await repo._batch_queue.put((monitor_id, _log(monitor_id, 1)))
         with caplog.at_level("ERROR"):
             await asyncio.wait_for(
                 repo.record_probe_outcome(monitor_id, True, _log(monitor_id, 2)),

@@ -19,6 +19,7 @@ from src.core.models import (
     ExecutionLogDTO,
     HeartbeatDTO,
     MonitorDTO,
+    ProbeAlertState,
     ProbeResult,
 )
 from src.core import scheduler as scheduler_module
@@ -1037,6 +1038,9 @@ class FakeRepository:
         self.due_calls = 0
         self.overdue_calls = 0
         self.outcomes = []
+        self.root_causes = {}
+        self.children = {}
+        self.cascade_flags = []
         self.marked_overdue = []
         self.compacted = 0
         self.pruned = []
@@ -1062,8 +1066,23 @@ class FakeRepository:
     async def mark_heartbeat_overdue(self, heartbeat_id):
         self.marked_overdue.append(heartbeat_id)
 
-    async def record_probe_outcome(self, monitor_id, ok, log_dto):
-        self.outcomes.append((monitor_id, ok, log_dto))
+    async def record_probe_outcome(self, monitor_id, ok, log_dto, alert_state=None):
+        self.outcomes.append((monitor_id, ok, log_dto, alert_state))
+        monitor = self.monitors.get(monitor_id)
+        if monitor is not None and alert_state is not None:
+            monitor.incident_active = alert_state.incident_active
+            monitor.pending_alert = alert_state.pending_alert
+            monitor.cascade_pending = alert_state.cascade_pending
+
+    async def find_root_cause(self, monitor_id):
+        return self.root_causes.get(monitor_id)
+
+    async def get_monitor_children(self, monitor_id, user_id):
+        return list(self.children.get(monitor_id, []))
+
+    async def set_monitor_cascade_pending(self, monitor_id, user_id, value):
+        self.cascade_flags.append((monitor_id, user_id, value))
+        return True
 
     async def compact_hourly_rollups(self):
         self.compacted += 1
@@ -1081,8 +1100,10 @@ class FakeIncidents:
         self.external_alerts = []
         self.escalations = 0
 
-    async def process_probe_outcome(self, monitor, result, latency_ms):
-        self.outcomes.append((monitor, result, latency_ms))
+    async def process_probe_outcome(
+        self, monitor, result, latency_ms, *, suppressed_by=None
+    ):
+        self.outcomes.append((monitor, result, latency_ms, suppressed_by))
 
     async def ingest_external_alert(self, **kwargs):
         self.external_alerts.append(kwargs)
@@ -1147,12 +1168,15 @@ async def test_run_single_override_records_latency_and_full_result_dto(
                 status_code=201,
                 ssl_days_left=30,
             ),
+            ProbeAlertState(
+                incident_active=False, pending_alert=None, cascade_pending=False
+            ),
         )
     ]
-    assert incidents.outcomes == [(monitor, result, 125.25)]
+    assert incidents.outcomes == [(monitor, result, 125.25, None)]
     assert scheduler.probes_total == 1
     assert scheduler.probes_failed == 0
-    assert scheduler._in_flight == set()
+    assert scheduler._runs == {}
     override.assert_awaited_once_with(monitor)
     prober.probe.assert_not_awaited()
 
@@ -1198,12 +1222,15 @@ async def test_run_single_prober_failure_records_failed_dto(monkeypatch):
                 status_code=503,
                 ssl_days_left=None,
             ),
+            ProbeAlertState(
+                incident_active=False, pending_alert=None, cascade_pending=False
+            ),
         )
     ]
-    assert incidents.outcomes == [(monitor, result, 250.5)]
+    assert incidents.outcomes == [(monitor, result, 250.5, None)]
     assert scheduler.probes_total == 1
     assert scheduler.probes_failed == 1
-    assert scheduler._in_flight == set()
+    assert scheduler._runs == {}
 
 
 @pytest.mark.asyncio
@@ -1262,32 +1289,33 @@ async def test_scheduler_persists_failure_and_recovery_with_real_incidents(
 
 
 @pytest.mark.asyncio
-async def test_run_single_deduplicates_in_flight_monitor():
+async def test_run_single_coalesces_duplicate_requests():
     monitor = _monitor(id=1)
     started = asyncio.Event()
     release = asyncio.Event()
+    probe_calls = []
 
     async def blocking_probe(_monitor):
+        probe_calls.append(1)
         started.set()
         await release.wait()
         return ProbeResult(True, "done")
 
     repo = FakeRepository([monitor])
     scheduler, incidents, _ = _scheduler(repo, probe_override=blocking_probe)
-    task = asyncio.create_task(scheduler._run_single(monitor))
-    try:
-        await asyncio.wait_for(started.wait(), timeout=1)
-        duplicate = await scheduler._run_single(monitor)
-        assert duplicate == ProbeResult(True, "Already in flight")
-        assert len(repo.outcomes) == 0
-        assert incidents.outcomes == []
-    finally:
-        release.set()
-        result = await asyncio.wait_for(task, timeout=1)
-    assert result == ProbeResult(True, "done")
+    first = asyncio.create_task(scheduler._run_single(monitor))
+    await asyncio.wait_for(started.wait(), timeout=1)
+    duplicate = asyncio.create_task(scheduler._run_single(monitor))
+    await asyncio.sleep(0)
+    assert not duplicate.done()
+    release.set()
+    results = await asyncio.wait_for(asyncio.gather(first, duplicate), timeout=1)
+    assert results == [ProbeResult(True, "done"), ProbeResult(True, "done")]
+    assert len(probe_calls) == 1
     assert len(repo.outcomes) == 1
+    assert len(incidents.outcomes) == 1
     assert scheduler.probes_total == 1
-    assert scheduler._in_flight == set()
+    assert scheduler._runs == {}
 
 
 @pytest.mark.asyncio
@@ -1327,7 +1355,7 @@ async def test_scheduler_semaphore_bounds_concurrent_probes():
     assert sorted(started) == [1, 2, 3, 4, 5]
     assert len(repo.outcomes) == 5
     assert scheduler.probes_total == 5
-    assert scheduler._in_flight == set()
+    assert scheduler._runs == {}
 
 
 @pytest.mark.asyncio
@@ -1371,7 +1399,7 @@ async def test_run_all_user_monitors_propagates_probe_error_and_cleans_state():
     scheduler, incidents, _ = _scheduler(repo, probe_override=override)
     with pytest.raises(RuntimeError, match="probe crashed"):
         await scheduler.run_all_user_monitors(42)
-    assert scheduler._in_flight == set()
+    assert scheduler._runs == {}
     assert scheduler.probes_total == 0
     assert scheduler.probes_failed == 0
     assert repo.outcomes == []
@@ -1386,7 +1414,7 @@ async def test_tick_skips_in_flight_runs_jitter_and_runs_background_work(
     in_flight = _monitor(id=2)
     repo = FakeRepository(due=[first, in_flight])
     scheduler, incidents, prober = _scheduler(repo)
-    scheduler._in_flight.add(2)
+    scheduler._runs[2] = asyncio.Future()
     scheduler._last_maintenance_ts = scheduler_module.time.monotonic()
     jitter_calls = []
     sleep_calls = []
@@ -1403,7 +1431,7 @@ async def test_tick_skips_in_flight_runs_jitter_and_runs_background_work(
     try:
         assert await scheduler.tick_once() == 1
     finally:
-        scheduler._in_flight.discard(2)
+        scheduler._runs.pop(2, None)
     assert jitter_calls == [(0.0, 0.25)]
     assert sleep_calls == [0.125]
     prober.probe.assert_awaited_once_with(first)

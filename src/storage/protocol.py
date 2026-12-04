@@ -7,6 +7,7 @@ from src.core.models import (
     HeartbeatDTO,
     IncidentDTO,
     MonitorDTO,
+    ProbeAlertState,
     UserDTO,
 )
 
@@ -74,8 +75,20 @@ class StorageRepository(Protocol):
     async def count_user_monitors(self, user_id: int) -> int: ...
 
     async def record_probe_outcome(
-        self, monitor_id: int, ok: bool, log_dto: ExecutionLogDTO
+        self,
+        monitor_id: int,
+        ok: bool,
+        log_dto: ExecutionLogDTO,
+        alert_state: Optional[ProbeAlertState] = None,
     ) -> None: ...
+
+    async def clear_pending_alert(
+        self, monitor_id: int, user_id: int, expected: str
+    ) -> bool: ...
+
+    async def set_monitor_cascade_pending(
+        self, monitor_id: int, user_id: int, value: bool
+    ) -> bool: ...
 
     async def get_monitor_logs(
         self, monitor_id: int, user_id: int, limit: int = 20

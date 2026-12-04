@@ -2,10 +2,15 @@ import asyncio
 import logging
 import random
 import time
-from typing import Awaitable, Callable, Optional, Set
+from typing import Awaitable, Callable, Dict, Optional, Set, Tuple
 
 from src.core.incident_engine import IncidentEngine
-from src.core.models import ExecutionLogDTO, MonitorDTO, ProbeResult
+from src.core.models import (
+    ExecutionLogDTO,
+    MonitorDTO,
+    ProbeAlertState,
+    ProbeResult,
+)
 from src.core.ssrf import redact_url
 from src.probes.engine import ProbeEngine
 from src.storage.protocol import StorageRepository
@@ -36,7 +41,8 @@ class MonitorScheduler:
         self.log_retention_days = log_retention_days
         self.rollup_retention_days = rollup_retention_days
         self._sem = asyncio.Semaphore(max_concurrent)
-        self._in_flight: Set[int] = set()
+        self._runs: Dict[int, asyncio.Task[ProbeResult]] = {}
+        self.pending_cascades: Set[asyncio.Task[ProbeResult]] = set()
         self._probe_override = probe_override
         self._stop_event = asyncio.Event()
         self._task: Optional[asyncio.Task[None]] = None
@@ -59,11 +65,24 @@ class MonitorScheduler:
             except asyncio.CancelledError:
                 pass
             self._task = None
+        # Каскадная обёртка ждёт свой прогон под shield, поэтому отменять надо
+        # оба списка: иначе проверка дописала бы строку монитора уже после
+        # остановки планировщика.
+        runs = list(self.pending_cascades) + list(self._runs.values())
+        for run in runs:
+            run.cancel()
+        if runs:
+            await asyncio.gather(*runs, return_exceptions=True)
+        self.pending_cascades.clear()
+        self._runs.clear()
         await self.incidents.batcher.drain()
 
     async def execute_now(
         self, monitor_id: int, *, user_id: Optional[int] = None
     ) -> Optional[ProbeResult]:
+        running = self._runs.get(monitor_id)
+        if running is not None and not running.done():
+            return await asyncio.shield(running)
         mon = await self.repo.get_monitor_by_id(monitor_id, user_id=user_id)
         if mon is None or mon.id is None:
             return None
@@ -71,34 +90,131 @@ class MonitorScheduler:
 
     async def _run_single(self, mon: MonitorDTO) -> ProbeResult:
         assert mon.id is not None
-        if mon.id in self._in_flight:
-            return ProbeResult(ok=True, details="Already in flight")
-        self._in_flight.add(mon.id)
-        try:
-            async with self._sem:
-                t0 = time.perf_counter()
-                if self._probe_override is not None:
-                    res = await self._probe_override(mon)
-                else:
-                    res = await self.prober.probe(mon)
-                latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-                self.probes_total += 1
-                if not res.ok:
-                    self.probes_failed += 1
-                log_dto = ExecutionLogDTO(
-                    id=None,
-                    monitor_id=mon.id,
-                    result_status="success" if res.ok else "failed",
-                    latency_ms=latency_ms,
-                    details=redact_url(res.details),
-                    status_code=res.status_code,
-                    ssl_days_left=res.ssl_days_left,
-                )
-                await self.repo.record_probe_outcome(mon.id, res.ok, log_dto)
-                await self.incidents.process_probe_outcome(mon, res, latency_ms)
-                return res
-        finally:
-            self._in_flight.discard(mon.id)
+        running = self._runs.get(mon.id)
+        if running is not None and not running.done():
+            # Повторная заявка на тот же монитор ждёт настоящий результат
+            # идущей проверки, а не получает синтетическое «всё хорошо».
+            return await asyncio.shield(running)
+        run = asyncio.create_task(self._probe_and_record(mon))
+        self._runs[mon.id] = run
+        run.add_done_callback(
+            lambda finished: (
+                self._runs.pop(mon.id, None)
+                if self._runs.get(mon.id) is finished
+                else None
+            )
+        )
+        return await asyncio.shield(run)
+
+    @staticmethod
+    def _next_probe_state(
+        mon: MonitorDTO, ok: bool, new_failures: int, blocked_by_root: bool
+    ) -> Tuple[bool, Optional[str], bool]:
+        """(incident_active, pending_alert, cascade_pending) после одной проверки."""
+        threshold_reached = new_failures >= max(1, mon.alert_threshold)
+        if ok:
+            pending = (
+                (None if blocked_by_root else "recovery")
+                if (mon.incident_active or mon.pending_alert == "incident")
+                else mon.pending_alert
+            )
+            return False, pending, mon.incident_active or mon.cascade_pending
+        pending = None if mon.pending_alert == "recovery" else mon.pending_alert
+        if threshold_reached and not mon.incident_active:
+            pending = "incident"
+        return mon.incident_active or threshold_reached, pending, mon.cascade_pending
+
+    async def _probe_and_record(self, mon: MonitorDTO) -> ProbeResult:
+        assert mon.id is not None
+        async with self._sem:
+            prev_failures = mon.consecutive_failures
+            was_incident = mon.incident_active
+            previous_cascade = mon.cascade_pending
+            t0 = time.perf_counter()
+            if self._probe_override is not None:
+                res = await self._probe_override(mon)
+            else:
+                res = await self.prober.probe(mon)
+            latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            self.probes_total += 1
+            if not res.ok:
+                self.probes_failed += 1
+            new_failures = 0 if res.ok else prev_failures + 1
+            threshold_reached = new_failures >= max(1, mon.alert_threshold)
+            root = await self.repo.find_root_cause(mon.id)
+            incident_active, pending_alert, cascade_pending = self._next_probe_state(
+                mon, res.ok, new_failures, root is not None
+            )
+            # Падение при живом упавшем предке — симптом: порог уже перекрыт
+            # где-то выше по дереву, и отдельное письмо о нём не нужно.
+            suppressed = bool(
+                root and (was_incident or threshold_reached or pending_alert)
+            )
+            log_dto = ExecutionLogDTO(
+                id=None,
+                monitor_id=mon.id,
+                result_status="success" if res.ok else "failed",
+                latency_ms=latency_ms,
+                details=redact_url(res.details),
+                status_code=res.status_code,
+                ssl_days_left=res.ssl_days_left,
+                suppressed=suppressed,
+                root_monitor_id=root.id if root else None,
+            )
+            await self.repo.record_probe_outcome(
+                mon.id,
+                res.ok,
+                log_dto,
+                ProbeAlertState(incident_active, pending_alert, cascade_pending),
+            )
+            mon.consecutive_failures = new_failures
+            mon.incident_active = incident_active
+            mon.pending_alert = pending_alert
+            mon.cascade_pending = cascade_pending
+            await self.incidents.process_probe_outcome(
+                mon,
+                res,
+                latency_ms,
+                suppressed_by=root.id if root else None,
+            )
+            cascade_due = res.ok and root is None and (was_incident or previous_cascade)
+            if cascade_due:
+                try:
+                    await self.run_monitor_children(mon.id, mon.user_id)
+                    await self.repo.set_monitor_cascade_pending(
+                        mon.id, mon.user_id, False
+                    )
+                    mon.cascade_pending = False
+                except Exception:
+                    logger.exception(
+                        "Failed to queue recovery cascade for monitor #%s", mon.id
+                    )
+            return res
+
+    async def run_monitor_children(self, monitor_id: int, user_id: int) -> int:
+        """Один уровень вниз: потомки вернувшегося родителя.
+
+        Детей не ждём: родитель держит слот семафора, и ожидание дочерних слотов
+        на глубоком дереве взаимоблокировало бы пул при малом MAX_CONCURRENT_PROBES.
+        """
+        children = await self.repo.get_monitor_children(monitor_id, user_id)
+        queued = 0
+        for child in children:
+            if child.id is None or not child.enabled or child.id in self._runs:
+                continue
+            run = asyncio.create_task(self._run_single(child))
+            self.pending_cascades.add(run)
+            run.add_done_callback(self._drain_cascade)
+            queued += 1
+        return queued
+
+    def _drain_cascade(self, finished: "asyncio.Task[ProbeResult]") -> None:
+        self.pending_cascades.discard(finished)
+        if finished.cancelled():
+            return
+        exc = finished.exception()
+        if exc is not None:
+            logger.warning("Recovery cascade probe failed: %s", exc)
 
     async def run_all_user_monitors(
         self, user_id: int, *, only_failed: bool = False
@@ -115,7 +231,7 @@ class MonitorScheduler:
 
     async def tick_once(self) -> int:
         due = await self.repo.get_due_monitors()
-        to_run = [m for m in due if m.id not in self._in_flight]
+        to_run = [m for m in due if m.id not in self._runs]
         if to_run:
             await asyncio.gather(*(self._run_with_jitter(m) for m in to_run))
         await self._check_overdue_heartbeats()

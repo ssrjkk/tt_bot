@@ -229,7 +229,8 @@ async def test_incident_engine_probe_and_external_paths(repo):
         await engine.process_probe_outcome(monitor, ProbeResult(False, "bad"), 1)
         is None
     )
-    monitor.consecutive_failures = 1
+    # Планировщик передаёт движку уже пост-проверочный счётчик.
+    monitor.consecutive_failures = 2
     incident = await engine.process_probe_outcome(
         monitor,
         ProbeResult(False, "https://api.test?token=SECRET123 failed"),

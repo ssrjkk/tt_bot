@@ -88,14 +88,18 @@ class IncidentEngine:
         monitor: MonitorDTO,
         result: ProbeResult,
         latency_ms: float,
+        *,
+        suppressed_by: Optional[int] = None,
     ) -> Optional[IncidentDTO]:
         if monitor.id is None:
             return None
         fp = f"monitor:{monitor.id}"
         if result.ok:
             return await self._handle_recovery(monitor, fp, latency_ms)
-
-        if monitor.consecutive_failures + 1 < monitor.alert_threshold:
+        if suppressed_by is not None:
+            # Предок уже упал и уже кричит: потомок даёт только строку лога.
+            return None
+        if monitor.consecutive_failures < max(1, monitor.alert_threshold):
             return None
         safe_url = redact_url(monitor.target_endpoint)
         inc, created = await self.repo.upsert_open_incident(
@@ -108,14 +112,38 @@ class IncidentEngine:
             external_fingerprint=fp,
             details=f"{safe_url} | {redact_url(result.details)}",
         )
-        if created:
-            safe_details = html.escape(redact_url(result.details))
-            await self.batcher.enqueue(
-                monitor.effective_workspace_id(),
-                f"🔴 <b>Инцидент #{inc.id}</b>: {html.escape(redact_url(inc.title))}\n"
-                f"<code>{safe_details}</code> ({latency_ms:.0f} ms)",
-            )
+        logger.info(
+            "Incident #%s %s for monitor #%s",
+            inc.id,
+            "opened" if created else "bumped",
+            monitor.id,
+        )
+        if monitor.pending_alert != "incident":
+            return inc
+        if await self._muted_by_maintenance(monitor):
+            return inc
+        safe_details = html.escape(redact_url(result.details))
+        await self.batcher.enqueue(
+            monitor.effective_workspace_id(),
+            f"🔴 <b>Инцидент #{inc.id}</b>: {html.escape(redact_url(inc.title))}\n"
+            f"<code>{safe_details}</code> ({latency_ms:.0f} ms)",
+        )
+        await self.repo.clear_pending_alert(monitor.id, monitor.user_id, "incident")
         return inc
+
+    async def _muted_by_maintenance(self, monitor: MonitorDTO) -> bool:
+        """Окно maintenance глушит письмо, но не сигнал: pending_alert остаётся
+        и уйдёт, когда окно закроется."""
+        try:
+            until = await self.repo.get_active_maintenance_until(
+                monitor.id, monitor.user_id
+            )
+        except Exception:
+            logger.exception(
+                "Failed to read maintenance window for monitor #%s", monitor.id
+            )
+            return False
+        return until is not None
 
     async def _handle_recovery(
         self, monitor: MonitorDTO, fingerprint: str, latency_ms: float
@@ -123,12 +151,16 @@ class IncidentEngine:
         resolved = await self.repo.resolve_incident_by_fingerprint(
             monitor.effective_workspace_id(), fingerprint
         )
-        if resolved is not None:
-            await self.batcher.enqueue(
-                monitor.effective_workspace_id(),
-                f"🟢 <b>Восстановлен #{resolved.id}</b>: "
-                f"{html.escape(redact_url(monitor.title))} ({latency_ms:.0f} ms)",
-            )
+        if resolved is None or monitor.pending_alert != "recovery":
+            return resolved
+        if await self._muted_by_maintenance(monitor):
+            return resolved
+        await self.batcher.enqueue(
+            monitor.effective_workspace_id(),
+            f"🟢 <b>Восстановлен #{resolved.id}</b>: "
+            f"{html.escape(redact_url(monitor.title))} ({latency_ms:.0f} ms)",
+        )
+        await self.repo.clear_pending_alert(monitor.id, monitor.user_id, "recovery")
         return resolved
 
     async def ingest_external_alert(
