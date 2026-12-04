@@ -12,6 +12,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from src.core.config import Settings
 from src.core.models import HeartbeatDTO, MonitorDTO, ProbeResult
+from src.core.version import BOT_VERSION
 from src.ingest.opsgenie import import_opsgenie_json
 from src.ingest.webhooks import (
     ReplayGuard,
@@ -604,7 +605,7 @@ async def test_mcp_rpc_validation_notifications_and_discovery(repo):
         "id": "init",
         "result": {
             "protocolVersion": MCP_PROTOCOL_VERSION,
-            "serverInfo": {"name": "tt_bot", "version": "3.0.0"},
+            "serverInfo": {"name": "tt_bot", "version": f"{BOT_VERSION}.0"},
             "capabilities": {"tools": {}},
         },
     }
@@ -776,7 +777,7 @@ async def test_web_health_metrics_status_headers_and_redaction(repo):
     async with TestClient(TestServer(stack.control.app)) as client:
         health = await client.get("/healthz")
         assert health.status == 200
-        assert await health.json() == {"status": "ok", "version": "3.0.0"}
+        assert await health.json() == {"status": "ok", "version": f"{BOT_VERSION}.0"}
         assert health.headers["X-Content-Type-Options"] == "nosniff"
         assert "frame-ancestors 'none'" in health.headers["Content-Security-Policy"]
 
@@ -838,7 +839,7 @@ async def test_web_start_and_stop_bind_loopback_only(repo):
                 assert response.status == 200
                 assert await response.json() == {
                     "status": "ok",
-                    "version": "3.0.0",
+                    "version": f"{BOT_VERSION}.0",
                 }
     finally:
         await stack.control.stop()
@@ -1403,7 +1404,7 @@ async def test_mcp_http_origin_auth_session_json_and_methods(repo):
         assert initialized.headers["Cache-Control"] == "no-store"
         assert (await initialized.json())["result"] == {
             "protocolVersion": MCP_PROTOCOL_VERSION,
-            "serverInfo": {"name": "tt_bot", "version": "3.0.0"},
+            "serverInfo": {"name": "tt_bot", "version": f"{BOT_VERSION}.0"},
             "capabilities": {"tools": {}},
         }
         trusted = await client.post(

@@ -9,6 +9,7 @@ from aiogram.types import BufferedInputFile, CallbackQuery, Message
 from src.core.incident_engine import IncidentEngine
 from src.core.models import UserDTO
 from src.core.ssrf import redact_url
+from src.core.version import BOT_VERSION
 from src.interfaces.telegram.formatters import (
     render_home_text,
     render_stats_text,
@@ -41,7 +42,7 @@ async def cmd_start(message: Message, repo: StorageRepository) -> None:
 @router.message(Command("help"))
 async def cmd_help(message: Message) -> None:
     await message.answer(
-        "<b>Команды tt_bot v3.0</b>\n"
+        f"<b>Команды tt_bot v{BOT_VERSION}</b>\n"
         "• <code>/add Название https://url [sec]</code> — добавить монитор\n"
         "• <code>/expect ID text|-</code> — проверка подстроки\n"
         "• <code>/contract ID json|-</code> — JSON-контракт\n"

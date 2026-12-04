@@ -7,6 +7,7 @@ from src.core.ai_triage import AITriageService
 from src.core.incident_engine import IncidentEngine
 from src.core.scheduler import MonitorScheduler
 from src.core.ssrf import redact_url
+from src.core.version import BOT_VERSION
 from src.storage.protocol import StorageRepository
 
 MCP_PROTOCOL_VERSION = "2026-07-28"
@@ -79,7 +80,7 @@ class MCPServer:
                 req_id,
                 {
                     "protocolVersion": MCP_PROTOCOL_VERSION,
-                    "serverInfo": {"name": "tt_bot", "version": "3.0.0"},
+                    "serverInfo": {"name": "tt_bot", "version": f"{BOT_VERSION}.0"},
                     "capabilities": {"tools": {}},
                 },
             )

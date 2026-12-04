@@ -6,13 +6,16 @@ from typing import List, Optional
 
 from src.core.config import load_settings
 from src.core.crypto import SecretBox, generate_master_key
+from src.core.version import BOT_VERSION
 from src.ingest.opsgenie import import_opsgenie_json
 from src.storage.sqlite_repo import SQLiteRepository
 from src.storage.yaml_sync import load_monitors_yaml, sync_yaml_monitors
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="tt_bot", description="tt_bot v3 CLI")
+    parser = argparse.ArgumentParser(
+        prog="tt_bot", description=f"tt_bot v{BOT_VERSION} CLI"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("gen-key", help="Generate AES-256-GCM master key")
     sub.add_parser("reencrypt-secrets", help="Rotate encrypted secrets")

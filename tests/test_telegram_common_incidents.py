@@ -8,6 +8,7 @@ import pytest
 from src.core.ai_triage import AITriageService
 from src.core.incident_engine import IncidentEngine
 from src.core.models import MonitorDTO
+from src.core.version import BOT_VERSION
 from src.interfaces.telegram.middlewares import ThrottleMiddleware
 from src.interfaces.telegram.routers import common, heartbeats, incidents
 
@@ -42,7 +43,7 @@ async def test_common_commands(repo, message_factory, fsm_factory):
 
     help_message = message_factory("/help")
     await common.cmd_help(help_message)
-    assert "v3.0" in help_message.answers[0][0]
+    assert f"v{BOT_VERSION}" in help_message.answers[0][0]
 
     status = message_factory("/status")
     await common.cmd_status(status, repo)

@@ -9,6 +9,7 @@ from src.core.models import (
     MonitorDTO,
 )
 from src.core.ssrf import redact_url
+from src.core.version import BOT_VERSION
 
 _SPARK_CHARS = "▁▂▃▄▅▆▇█"
 
@@ -53,7 +54,7 @@ def render_home_text(stats: Dict[str, Any], name: Optional[str] = None) -> str:
     sla = float(stats.get("sla_24h", 100.0))
     return (
         f"{greeting}"
-        "<b>tt_bot v3.0 — ChatOps Control Plane</b>\n\n"
+        f"<b>tt_bot v{BOT_VERSION} — ChatOps Control Plane</b>\n\n"
         f"✓ UP: <b>{stats.get('up', 0)}</b> | "
         f"✗ DOWN: <b>{stats.get('down', 0)}</b> | "
         f"· WAIT: <b>{stats.get('pending', 0)}</b>\n"

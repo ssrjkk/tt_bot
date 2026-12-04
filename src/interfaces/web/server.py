@@ -10,6 +10,7 @@ from src.core.config import Settings
 from src.core.incident_engine import IncidentEngine
 from src.core.scheduler import MonitorScheduler
 from src.core.ssrf import redact_url
+from src.core.version import BOT_VERSION
 from src.ingest.webhooks import (
     ReplayGuard,
     parse_alertmanager_payload,
@@ -101,7 +102,7 @@ class WebControlPlane:
             self._runner = None
 
     async def handle_healthz(self, _request: web.Request) -> web.Response:
-        return web.json_response({"status": "ok", "version": "3.0.0"})
+        return web.json_response({"status": "ok", "version": f"{BOT_VERSION}.0"})
 
     async def handle_metrics(self, _request: web.Request) -> web.Response:
         body = (
