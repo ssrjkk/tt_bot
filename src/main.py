@@ -1,23 +1,24 @@
 import asyncio
-import html
 import json
 import logging
+import signal
 from datetime import datetime, timezone
 
 from aiogram import Bot, Dispatcher
 from aiogram.types import BotCommand
 
-from src.config import load_settings
-from src.database import DatabaseRepository
-from src.handlers import router
-from src.middlewares import ThrottleMiddleware
-from src.models import ExecutionLogDTO, TaskDTO
-from src.probes import EndpointProber
-from src.services import (
-    AsyncWorkerPool,
-    MonitorScheduler,
-    ReportGeneratorService,
-)
+from src.core.ai_triage import AITriageService
+from src.core.config import load_settings
+from src.core.crypto import SecretBox
+from src.core.incident_engine import AlertStormBatcher, IncidentEngine
+from src.core.scheduler import MonitorScheduler
+from src.interfaces.mcp.server import MCPServer
+from src.interfaces.telegram.middlewares import ThrottleMiddleware
+from src.interfaces.telegram.routers import setup_routers
+from src.interfaces.web.server import WebControlPlane
+from src.probes.engine import ProbeEngine
+from src.storage.sqlite_repo import SQLiteRepository
+from src.storage.yaml_sync import sync_yaml_monitors
 
 logger = logging.getLogger(__name__)
 
@@ -46,93 +47,120 @@ def configure_logging(log_format: str = "text") -> None:
     logging.basicConfig(level=logging.INFO, handlers=[handler], force=True)
 
 
-def build_alert_sender(bot: Bot):
-    async def send_alert(
-        task: TaskDTO, log_dto: ExecutionLogDTO, recovered: bool
-    ) -> None:
-        if recovered:
-            header = f"🟢 <b>Восстановлен монитор #{task.id}</b>"
-        else:
-            header = f"🔴 <b>Инцидент на мониторе #{task.id}</b>"
-        text = (
-            f"{header}\n"
-            f"▪️ Сервис: {html.escape(task.title)}\n"
-            f"▪️ Эндпоинт: <code>{html.escape(task.target_endpoint)}</code>\n"
-            f"▪️ Ответ: <code>{html.escape(log_dto.details)}</code>\n"
-            f"▪️ Latency: <code>{log_dto.latency_ms} мс</code>"
-        )
-        await bot.send_message(task.user_id, text, parse_mode="HTML")
-
-    return send_alert
+async def _register_commands(bot: Bot) -> None:
+    await bot.set_my_commands(
+        [
+            BotCommand(command="start", description="Главное меню"),
+            BotCommand(command="add", description="Добавить монитор"),
+            BotCommand(command="status", description="Сводка статуса"),
+            BotCommand(command="incidents", description="Активные инциденты"),
+            BotCommand(command="heartbeats", description="Heartbeats"),
+            BotCommand(command="expect", description="Проверка подстроки"),
+            BotCommand(command="contract", description="JSON-контракт"),
+            BotCommand(command="header", description="Секретный заголовок"),
+            BotCommand(command="stats", description="Статистика 24ч"),
+            BotCommand(command="export", description="Экспорт CSV"),
+        ]
+    )
 
 
-async def register_bot_commands(bot: Bot) -> None:
-    commands = [
-        BotCommand(command="start", description="Главное меню"),
-        BotCommand(command="add", description="Быстро добавить монитор"),
-        BotCommand(command="expect", description="Проверка текста в ответе"),
-        BotCommand(command="status", description="Быстрый статус мониторов"),
-        BotCommand(command="incidents", description="Последние инциденты"),
-        BotCommand(command="stats", description="Аналитика и SLA за 24ч"),
-        BotCommand(command="export", description="Экспорт мониторов в CSV"),
-        BotCommand(command="help", description="Справка и форматы эндпоинтов"),
-        BotCommand(command="cancel", description="Отменить создание монитора"),
-    ]
-    await bot.set_my_commands(commands)
-
-
-async def main() -> None:
+async def run_app() -> None:
     settings = load_settings(require_token=True)
     configure_logging(settings.log_format)
 
-    repo = DatabaseRepository(settings.db_path)
+    secret_box = (
+        SecretBox(settings.encryption_keys) if settings.encryption_keys else None
+    )
+    repo = SQLiteRepository(settings.db_path)
     await repo.init_db()
-    recovered_count = await repo.reset_stuck_running_tasks()
-    if recovered_count:
-        logger.info("Recovered %s stuck 'running' tasks on startup", recovered_count)
+
+    if settings.monitors_yaml_path and settings.mcp_owner_user_id:
+        res = await sync_yaml_monitors(
+            repo, settings.mcp_owner_user_id, settings.monitors_yaml_path
+        )
+        logger.info("Synced monitors.yaml: %s", res)
 
     bot = Bot(token=settings.bot_token)
-    await register_bot_commands(bot)
+    dp = Dispatcher()
 
-    prober = EndpointProber(
+    async def send_tg_alert(chat_id: int, text: str) -> None:
+        await bot.send_message(chat_id=chat_id, text=text, parse_mode="HTML")
+
+    batcher = AlertStormBatcher(
+        sender=send_tg_alert, window_sec=settings.alert_batch_window_sec
+    )
+    incidents = IncidentEngine(
+        repo=repo,
+        batcher=batcher,
+        escalation_interval_sec=settings.escalation_interval_sec,
+    )
+    prober = ProbeEngine(
         timeout_sec=settings.probe_timeout_sec,
         allow_private=settings.allow_private_endpoints,
-    )
-    worker_pool = AsyncWorkerPool(
-        repo=repo,
-        workers_count=settings.workers_count,
-        prober=prober,
-        alert_callback=build_alert_sender(bot),
+        force_ipv4=settings.force_ipv4,
+        secret_box=secret_box,
     )
     scheduler = MonitorScheduler(
         repo=repo,
-        worker_pool=worker_pool,
+        prober=prober,
+        incidents=incidents,
         tick_sec=settings.scheduler_tick_sec,
-        retention_days=settings.log_retention_days,
+        max_concurrent=settings.max_concurrent_probes,
+        log_retention_days=settings.log_retention_days,
+        rollup_retention_days=settings.rollup_retention_days,
     )
-    report_service = ReportGeneratorService(repo=repo)
+    ai_triage = AITriageService(
+        api_url=settings.ai_api_url,
+        api_key=settings.ai_api_key,
+        model=settings.ai_model,
+    )
+    mcp = MCPServer(
+        repo=repo,
+        scheduler=scheduler,
+        incidents=incidents,
+        api_token=settings.mcp_api_token,
+        owner_user_id=settings.mcp_owner_user_id,
+        ai_triage=ai_triage,
+    )
+    web_cp = WebControlPlane(
+        settings=settings,
+        repo=repo,
+        scheduler=scheduler,
+        incidents=incidents,
+        mcp=mcp,
+    )
 
-    await worker_pool.start()
-    await scheduler.start()
-
-    dp = Dispatcher()
     throttle = ThrottleMiddleware(rate_limit_sec=settings.throttle_rate_sec)
     dp.message.middleware(throttle)
     dp.callback_query.middleware(throttle)
-    dp["repo"] = repo
-    dp["worker_pool"] = worker_pool
-    dp["report_service"] = report_service
-    dp.include_router(router)
+    setup_routers(dp)
+
+    await _register_commands(bot)
+    await scheduler.start()
+    await web_cp.start()
+
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, lambda: asyncio.create_task(dp.stop_polling()))
+        except NotImplementedError:
+            pass
 
     try:
-        await dp.start_polling(bot)
+        await dp.start_polling(
+            bot,
+            repo=repo,
+            scheduler=scheduler,
+            incidents=incidents,
+            ai_triage=ai_triage,
+            secret_box=secret_box,
+        )
     finally:
         await scheduler.stop()
-        await worker_pool.stop()
-        await prober.close()
+        await web_cp.stop()
         await repo.close()
         await bot.session.close()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(run_app())

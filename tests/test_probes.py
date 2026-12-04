@@ -1,208 +1,123 @@
 import asyncio
-import socket
-import sys
-from datetime import datetime, timedelta, timezone
 
-import pytest
 from aiohttp import web
+import pytest
 
-from src.probes import (
-    EndpointProber,
-    _is_blocked_ip,
-    _SafeResolver,
-    normalize_endpoint,
-    parse_cert_days_left,
-)
+from src.core.crypto import SecretBox, encode_headers_map, generate_master_key
+from src.core.models import MonitorDTO
+from src.probes.contract import validate_json_contract
+from src.probes.engine import ProbeEngine, strip_cross_origin_headers
 
 
-def test_normalize_endpoint_and_cert_date():
-    assert normalize_endpoint("example.com/health") == "https://example.com/health"
-    assert normalize_endpoint("  http://api.local/ping ") == "http://api.local/ping"
-    assert normalize_endpoint("tcp://10.0.0.1:5432") == "tcp://10.0.0.1:5432"
-
-    with pytest.raises(ValueError):
-        normalize_endpoint("   ")
-    with pytest.raises(ValueError):
-        normalize_endpoint("https://bad host/path")
-
-    future = (datetime.now(timezone.utc) + timedelta(days=45, hours=2)).strftime(
-        "%b %d %H:%M:%S %Y GMT"
+def test_json_contract_rules():
+    body = '{"status":"ok","items":[1,2],"meta":{"ok":true,"n":5}}'
+    ok, _ = validate_json_contract(
+        body,
+        '{"exists":["meta.n"],"equals":{"status":"ok"},'
+        '"types":{"meta.n":"int","meta.ok":"bool"}}',
     )
-    assert parse_cert_days_left(future) == 45
+    assert ok is True
+    bad, msg = validate_json_contract(body, '{"types":{"meta.ok":"int"}}')
+    assert bad is False
+    assert "неверный тип" in msg
 
 
-def test_is_blocked_ip_variants():
-    assert _is_blocked_ip("127.0.0.1") is True
-    assert _is_blocked_ip("10.0.0.5") is True
-    assert _is_blocked_ip("169.254.169.254") is True
-    assert _is_blocked_ip("::1") is True
-    assert _is_blocked_ip("::ffff:127.0.0.1") is True
-    assert _is_blocked_ip("8.8.8.8") is False
+def test_strip_cross_origin_headers_default_ports():
+    hdrs = {
+        "Authorization": "Bearer X",
+        "Cookie": "a=1",
+        "X-Custom": "ok",
+        "Accept": "application/json",
+    }
+    same = strip_cross_origin_headers(
+        hdrs, "https://api.test:443/a", "https://api.test/b"
+    )
+    assert "Authorization" in same
+    diff = strip_cross_origin_headers(
+        hdrs, "https://api.test/a", "https://other.test/b"
+    )
+    assert diff == {"Accept": "application/json"}
 
 
 @pytest.mark.asyncio
-async def test_ssrf_guard_blocks_loopback_and_private():
-    prober = EndpointProber(timeout_sec=2.0, allow_private=False)
+@pytest.mark.parametrize("endpoint", ["http://[::1", "rpc://[::1", "tcp://[::1"])
+async def test_malformed_ipv6_endpoint_returns_failed_result(endpoint):
+    monitor = MonitorDTO(1, 1, "Malformed", "infra", endpoint)
+    result = await ProbeEngine().probe(monitor)
+    assert result.ok is False
+    assert "Invalid IPv6 URL" in result.details
+
+
+@pytest.mark.asyncio
+async def test_http_probe_cross_origin_redirect_and_contract():
+    seen = {}
+
+    async def target_handler(request):
+        seen["auth"] = request.headers.get("Authorization")
+        seen["custom"] = request.headers.get("X-Trace")
+        return web.json_response({"status": "ok"})
+
+    app_target = web.Application()
+    app_target.router.add_get("/final", target_handler)
+    r_target = web.AppRunner(app_target)
+    await r_target.setup()
+    s_target = web.TCPSite(r_target, "127.0.0.1", 0)
+    await s_target.start()
+    p_target = s_target._server.sockets[0].getsockname()[1]
+
+    async def redir_handler(_request):
+        raise web.HTTPFound(f"http://127.0.0.1:{p_target}/final")
+
+    app_src = web.Application()
+    app_src.router.add_get("/start", redir_handler)
+    r_src = web.AppRunner(app_src)
+    await r_src.setup()
+    s_src = web.TCPSite(r_src, "127.0.0.1", 0)
+    await s_src.start()
+    p_src = s_src._server.sockets[0].getsockname()[1]
+
     try:
-        res_local = await prober.probe("http://127.0.0.1:8080/health")
-        assert res_local.ok is False
-        assert "SSRF guard" in res_local.details
-
-        res_v6 = await prober.probe("http://[::1]:8080/health")
-        assert res_v6.ok is False
-        assert "SSRF guard" in res_v6.details
-    finally:
-        await prober.close()
-
-
-@pytest.mark.asyncio
-async def test_ssrf_guard_blocks_dns_to_private_and_empty_dns(monkeypatch):
-    loop = asyncio.get_running_loop()
-
-    async def fake_private(host, port, **kwargs):
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.42", 0))]
-
-    monkeypatch.setattr(loop, "getaddrinfo", fake_private)
-    prober = EndpointProber(timeout_sec=2.0, allow_private=False)
-    try:
-        res = await prober.probe("https://internal.corp.example/health")
-        assert res.ok is False
-        assert "SSRF guard" in res.details
-
-        async def fake_empty(host, port, **kwargs):
-            return []
-
-        monkeypatch.setattr(loop, "getaddrinfo", fake_empty)
-        res_empty = await prober.probe("https://nodns.example/health")
-        assert res_empty.ok is False
-        assert "DNS" in res_empty.details
-    finally:
-        await prober.close()
-
-
-@pytest.mark.asyncio
-async def test_safe_resolver_blocks_private_records(monkeypatch):
-    resolver = _SafeResolver(allow_private=False)
-
-    async def fake_parent_resolve(self, host, port=0, family=socket.AF_UNSPEC):
-        return [{"host": "127.0.0.1", "port": port, "hostname": host}]
-
-    monkeypatch.setattr("aiohttp.resolver.DefaultResolver.resolve", fake_parent_resolve)
-    with pytest.raises(PermissionError, match="SSRF guard"):
-        await resolver.resolve("rebind.example", 80)
-
-    resolver_priv = _SafeResolver(allow_private=True)
-    recs = await resolver_priv.resolve("rebind.example", 80)
-    assert recs[0]["host"] == "127.0.0.1"
-
-
-@pytest.mark.asyncio
-async def test_unsupported_scheme_and_bad_tcp_port():
-    prober = EndpointProber(timeout_sec=2.0, allow_private=True)
-    try:
-        bad_scheme = await prober.probe("ftp://127.0.0.1/file")
-        assert bad_scheme.ok is False
-        assert "Неподдерживаемый формат" in bad_scheme.details
-
-        no_port = await prober.probe("tcp://127.0.0.1")
-        assert no_port.ok is False
-        assert "порт" in no_port.details
-    finally:
-        await prober.close()
-
-
-@pytest.mark.asyncio
-async def test_real_http_probe_ok_body_fail_and_timeout():
-    async def handle_ok(_request):
-        return web.Response(status=200, text='{"status":"healthy"}')
-
-    async def handle_created(_request):
-        return web.Response(status=201, text="created")
-
-    async def handle_fail(_request):
-        return web.Response(status=503, text="unavailable")
-
-    async def handle_redirect(_request):
-        raise web.HTTPFound(location="http://127.0.0.1/secret")
-
-    async def handle_slow(_request):
-        await asyncio.sleep(0.5)
-        return web.Response(status=200, text="late")
-
-    app = web.Application()
-    app.router.add_get("/ok", handle_ok)
-    app.router.add_get("/created", handle_created)
-    app.router.add_get("/fail", handle_fail)
-    app.router.add_get("/redir", handle_redirect)
-    app.router.add_get("/slow", handle_slow)
-
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.TCPSite(runner, "127.0.0.1", 0)
-    await site.start()
-    port = site._server.sockets[0].getsockname()[1]
-
-    prober = EndpointProber(timeout_sec=0.2, allow_private=True)
-    try:
-        r_ok = await prober.probe(
-            f"http://127.0.0.1:{port}/ok", expected_text="healthy"
+        box = SecretBox(f"k1:{generate_master_key()}")
+        enc = encode_headers_map(
+            {"Authorization": "Bearer secret", "X-Trace": "1"}, box
         )
-        assert r_ok.ok is True
-        assert r_ok.status_code == 200
-
-        r_bad_body = await prober.probe(
-            f"http://127.0.0.1:{port}/ok", expected_text="MISSING_TOKEN"
+        mon = MonitorDTO(
+            id=1,
+            user_id=1,
+            title="Redir",
+            category="backend",
+            target_endpoint=f"http://127.0.0.1:{p_src}/start",
+            headers_encrypted=enc,
+            json_contract='{"equals":{"status":"ok"}}',
         )
-        assert r_bad_body.ok is False
-        assert "не найдена строка" in r_bad_body.details
-
-        r_exact = await prober.probe(
-            f"http://127.0.0.1:{port}/created", expected_status=201
-        )
-        assert r_exact.ok is True
-
-        r_fail = await prober.probe(f"http://127.0.0.1:{port}/fail")
-        assert r_fail.ok is False
-        assert r_fail.status_code == 503
-
-        r_redir = await prober.probe(f"http://127.0.0.1:{port}/redir")
-        assert r_redir.ok is False
-        assert r_redir.status_code == 302
-
-        r_slow = await prober.probe(f"http://127.0.0.1:{port}/slow")
-        assert r_slow.ok is False
-        assert "Timeout" in r_slow.details
+        res = await ProbeEngine(allow_private=True, secret_box=box).probe(mon)
+        assert res.ok is True
+        assert seen["auth"] is None
+        assert seen["custom"] is None
     finally:
-        await prober.close()
-        await runner.cleanup()
+        await r_src.cleanup()
+        await r_target.cleanup()
 
 
 @pytest.mark.asyncio
-async def test_real_tcp_probe_success_and_refused():
-    async def handle_client(_reader, writer):
+async def test_tcp_probe_local():
+    async def handle(reader, writer):
         writer.close()
         await writer.wait_closed()
+        del reader
 
-    server = await asyncio.start_server(handle_client, "127.0.0.1", 0)
-    port = server.sockets[0].getsockname()[1]
-
-    prober = EndpointProber(timeout_sec=1.0, allow_private=True)
+    srv = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = srv.sockets[0].getsockname()[1]
     try:
-        res_ok = await prober.probe(f"tcp://127.0.0.1:{port}")
-        assert res_ok.ok is True
-        assert "TCP OK" in res_ok.details
+        mon = MonitorDTO(
+            id=2,
+            user_id=1,
+            title="TCP",
+            category="infra",
+            target_endpoint=f"tcp://127.0.0.1:{port}",
+        )
+        assert (await ProbeEngine(allow_private=True).probe(mon)).ok is True
+        assert (await ProbeEngine(allow_private=False).probe(mon)).ok is False
     finally:
-        server.close()
-        await server.wait_closed()
-
-    try:
-        res_closed = await prober.probe(f"tcp://127.0.0.1:{port}")
-        assert res_closed.ok is False
-        if sys.platform.startswith("win"):
-            # Windows drops SYNs to a closed loopback port instead of replying RST,
-            # so a refused TCP probe surfaces as TimeoutError here, not OSError.
-            assert "Timeout" in res_closed.details
-        else:
-            assert "Ошибка сети" in res_closed.details
-    finally:
-        await prober.close()
+        srv.close()
+        await srv.wait_closed()

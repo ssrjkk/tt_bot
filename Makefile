@@ -11,7 +11,9 @@ lint:
 	python -m black --check --line-length=88 src tests
 
 test:
-	python -m pytest tests/ -v --cov=src --cov-report=term-missing --cov-fail-under=90 --allow-hosts=127.0.0.1,::1 --allow-unix-socket
+	env -i PATH="$$PATH" HOME="$${TMPDIR:-/tmp}" LANG=C.UTF-8 PYTHON_DOTENV_DISABLED=1 \
+	python -m pytest tests/ -v --cov=src --cov-report=term-missing --cov-fail-under=90 \
+	--allow-hosts=127.0.0.1,::1 --allow-unix-socket
 
 audit:
 	python -m pip_audit --strict

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>tt_bot v3.0 — Mini App Control Plane</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 16px; background: #fffdf7; color: #111827; }
+    .card { border: 2px solid #111827; box-shadow: 3px 3px 0 #111827; padding: 12px; margin-bottom: 12px; background: #fff; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px dashed #cbd5e1; }
+    button { border: 2px solid #111827; background: #e0f2fe; padding: 6px 10px; font-weight: 700; cursor: pointer; }
+    button:disabled { opacity: 0.5; cursor: wait; }
+  </style>
+</head>
+<body>
+  <h1>tt_bot v3.0 Control Plane</h1>
+  <div id="monitors" class="card">Загрузка мониторов...</div>
+  <div id="incidents" class="card">Загрузка инцидентов...</div>
+  <script src="/miniapp/telegram-web-app.js"></script>
+  <script>
+    const initData = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp.initData : "";
+    const headers = { "X-Telegram-Init-Data": initData, "Content-Type": "application/json" };
+    function appendRow(container, id, title, status, action, label) {
+      const row = document.createElement("div");
+      row.className = "row";
+      const text = document.createElement("span");
+      text.textContent = `#${id} ${title} [${status}]`;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.action = action;
+      button.dataset.id = String(id);
+      button.textContent = label;
+      row.append(text, button);
+      container.appendChild(row);
+    }
+    async function loadOverview() {
+      const res = await fetch("/api/v1/overview", { headers });
+      if (!res.ok) return;
+      const data = await res.json();
+      const monitors = document.getElementById("monitors");
+      const incidents = document.getElementById("incidents");
+      monitors.replaceChildren(document.createElement("h2"));
+      monitors.firstChild.textContent = "Мониторы";
+      incidents.replaceChildren(document.createElement("h2"));
+      incidents.firstChild.textContent = "Инциденты";
+      (data.monitors || []).forEach((m) =>
+        appendRow(monitors, m.id, m.title, m.status, "probe", "Probe")
+      );
+      (data.incidents || []).forEach((i) =>
+        appendRow(incidents, i.id, i.title, i.status, "ack", "Ack")
+      );
+    }
+    document.addEventListener("click", async (ev) => {
+      const btn = ev.target.closest("button[data-action]");
+      if (!btn || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        const id = btn.dataset.id;
+        const url = btn.dataset.action === "probe" ? `/api/v1/monitors/${id}/probe` : `/api/v1/incidents/${id}/ack`;
+        await fetch(url, { method: "POST", headers });
+        await loadOverview();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    loadOverview();
+  </script>
+</body>
+</html>

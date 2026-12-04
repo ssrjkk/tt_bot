@@ -2,6 +2,18 @@
 
 Все заметные изменения проекта. Формат — [Keep a Changelog](https://keepachangelog.com/).
 
+## [3.0.0] — 2026-11-23
+
+### Added
+- Полная модульная архитектура (`src/core/`, `src/probes/`, `src/storage/`, `src/ingest/`, `src/interfaces/`).
+- `SQLiteRepository` (`isolation_level=None` + `BEGIN IMMEDIATE`, Single-Writer Batch Queue, взвешенные `probe_rollups_1h` с `MAX(1, ...)`, `PRAGMA incremental_vacuum`, `VACUUM INTO`, soft-delete, `audit_logs`, `workspace_members`, миграция v1/v2 `tasks -> monitors`).
+- `MonitorScheduler` (`asyncio.Semaphore(30)`, RAM `_in_flight`, джиттер, overdue heartbeats, эскалации по `updated_at <= cutoff`).
+- `ProbeEngine`: многохоповые редиректы (до 5) со срезом `Authorization`/`Cookie` на cross-origin и `POST -> GET`, одноконнектный TLS, `verify_ssl`, JSON-контракты, TCP multi-IP fallback и Web3 JSON-RPC (`rpc://`).
+- `SecretBox` Key Ring (AES-256-GCM с ротацией `kid` и `reencrypt-secrets`), `/header` с автоудалением сообщения и запретом smuggling, `redact_url()`.
+- `WebControlPlane`: `/healthz`, `/metrics`, `/status` (только `is_public=1`), `/ping/{token}`, fail-closed вебхуки Alertmanager/GitHub/cppload + `ReplayGuard`, `/miniapp` (`initData` HMAC-SHA256), CSP + `nosniff` + `Cache-Control: no-store` + rate-limit + `client_max_size=1MB`.
+- Нативный MCP Streamable HTTP (`2026-07-28`) на `/mcp`: `Origin` 403 до парсинга JSON, `GET /mcp -> 405`, `sanitize_session_id` (CR/LF до `.strip()`), `notifications/* -> 202`, owner-bound токен.
+- `AITriageService` (BYOK + кеш + OWASP LLM01), GitOps `monitors.yaml` (`${VAR:-default}` + `managed_by`), импортёр Opsgenie, `deploy/coolify-compose.yml`, `deploy/railway.toml`, `.github/workflows/release.yml`, `server.json`.
+
 ## [2.3.0] — 2026-11-22
 
 ### Added

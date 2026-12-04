@@ -3,18 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>tt_bot — Инженерный Telegram-монитор сервисов v2.3 — SSRJKK</title>
+<title>tt_bot v3.0 — ChatOps Control Plane &amp; MCP — SSRJKK</title>
 <meta name="description" content="Self-hosted Telegram-бот для HTTP/HTTPS, SSL и TCP-мониторинга: anti-rebinding SSRF guard, /add, /incidents, перепроверка упавших, SLA/P95, JSON-логи и CSV-отчёты.">
 <meta name="theme-color" content="#ede6d6">
 <link rel="canonical" href="https://ssrjkk.github.io/tt_bot/">
-<meta property="og:title" content="tt_bot v2.3 — Self-hosted Telegram Endpoint Monitor">
+<meta property="og:title" content="tt_bot v3.0 — Self-hosted Telegram Endpoint Monitor">
 <meta property="og:description" content="Реальные HTTP/TCP/SSL пробы, anti-rebinding SSRF guard, планировщик, /add, /incidents, SLA 24ч и SQLite WAL в одном Docker-контейнере.">
 <meta property="og:image" content="https://ssrjkk.github.io/tt_bot/og-card.png">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://ssrjkk.github.io/tt_bot/">
 <meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"tt_bot","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, Docker, Python 3.11+","softwareVersion":"2.3.0","license":"https://opensource.org/licenses/MIT","url":"https://ssrjkk.github.io/tt_bot/","codeRepository":"https://github.com/ssrjkk/tt_bot","description":"Self-hosted Telegram bot for HTTP/HTTPS, SSL and TCP endpoint monitoring with anti-rebinding SSRF guard, scheduler, alerts, SLA 24h and CSV export."}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"tt_bot","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, Docker, Python 3.11+","softwareVersion":"3.0.0","license":"https://opensource.org/licenses/MIT","url":"https://ssrjkk.github.io/tt_bot/","codeRepository":"https://github.com/ssrjkk/tt_bot","description":"Self-hosted Telegram bot for HTTP/HTTPS, SSL and TCP endpoint monitoring with anti-rebinding SSRF guard, scheduler, alerts, SLA 24h and CSV export."}
 </script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='4' y='3' width='24' height='26' rx='3' fill='%23fffdf7' stroke='%231d4ed8' stroke-width='2'/%3E%3Cline x1='10' y1='3' x2='10' y2='29' stroke='%23e16b79' stroke-width='1.6'/%3E%3Cpath d='M13 15l3 3 6-7' fill='none' stroke='%231d4ed8' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -524,7 +524,7 @@ html[data-theme="blueprint"] .cmdk-item:hover{color:#060e1d}
 @keyframes toastIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 
 
-/* ---------- Strict Top Telemetry Strip (v2.3) ---------- */
+/* ---------- Strict Top Telemetry Strip (v3.0) ---------- */
 .telemetry-strip{
   position:relative;z-index:4;
   display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
@@ -614,7 +614,7 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
       <rect width="100%" height="100%" filter="url(#paperNoise)"/>
     </svg>
 
-    <div class="reg-meta" aria-hidden="true">+ REV 2.3 · SPEC-18 · ZERO-CLS +</div>
+    <div class="reg-meta" aria-hidden="true">+ REV 3.0 · SPEC-18 · ZERO-CLS +</div>
     <div class="margin-nums" aria-hidden="true" id="margin-nums"></div>
 
     <div class="holes" aria-hidden="true">
@@ -637,7 +637,7 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
     <header class="sheet-head">
       <a class="brand" href="./">
         <span class="brand-name">tt_bot</span>
-        <span class="rubber-stamp">v2.3 · strict</span>
+        <span class="rubber-stamp">v3.0 · strict</span>
       </a>
       <nav class="nav" aria-label="Навигация">
         <a class="nav-link" href="#sketch">Схема</a>
@@ -699,11 +699,11 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
           </div>
         </div>
 
-        <aside class="sticky" aria-label="Спецификация v2.3">
+        <aside class="sticky" aria-label="Спецификация v3.0">
           <svg class="paperclip" viewBox="0 0 32 56" fill="none" aria-hidden="true">
             <path d="M10 18V42a8 8 0 0 0 16 0V12a6 6 0 0 0-12 0v26a3.5 3.5 0 0 0 7 0V16" stroke="#475569" stroke-width="2.6" stroke-linecap="round"/>
           </svg>
-          <p class="hand-note"><span>Что внутри v2.3:</span><span>✓</span></p>
+          <p class="hand-note"><span>Что внутри v3.0:</span><span>✓</span></p>
           <ul>
             <li><code>HTTP + TCP + SSL</code> + body check</li>
             <li><code>_SafeResolver</code> anti-rebinding SSRF</li>
@@ -727,16 +727,16 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
               <span>aiogram 3 · IDOR · anti-flood 0.4s</span>
             </button>
             <button class="sketch-node" type="button" aria-pressed="false" data-node="pool">
-              <b>2. WorkerPool</b>
-              <span>Queue · Run All · Retry Failed</span>
+              <b>2. MonitorScheduler</b>
+              <span>Run All · Retry Failed · Tick</span>
             </button>
             <button class="sketch-node" type="button" aria-pressed="false" data-node="prober">
-              <b>3. EndpointProber</b>
-              <span>HTTP · TCP · SSL · _SafeResolver</span>
+              <b>3. ProbeEngine</b>
+              <span>HTTP · TCP · SSL · RPC · _SafeResolver</span>
             </button>
             <button class="sketch-node" type="button" aria-pressed="false" data-node="db">
               <b>4. SQLite WAL</b>
-              <span>auto-migrate · per-task SLA · P95</span>
+              <span>auto-migrate · per-monitor SLA · P95</span>
             </button>
             <button class="sketch-node" type="button" aria-pressed="false" data-node="alerts">
               <b>5. Scheduler + Alerts</b>
@@ -753,7 +753,7 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
             <circle cx="720" cy="9" r="4" fill="var(--red)"/>
           </svg>
           <p class="sketch-note" id="sketch-note">
-            <code>src/handlers.py + src/middlewares.py</code> — <code>ThrottleMiddleware</code> гасит спам-клики (0.4с), команды <code>/add</code>, <code>/status</code>, <code>/incidents</code> и все callback-и изолированы по <code>user_id</code>, а неизвестные URL получают мгновенную подсказку вместо молчания.
+            <code>src/interfaces/telegram/routers/ + middlewares.py</code> — <code>ThrottleMiddleware</code> гасит спам-клики (0.4с), команды <code>/add</code>, <code>/status</code>, <code>/incidents</code> и все callback-и изолированы по <code>user_id</code>, а неизвестные URL получают мгновенную подсказку вместо молчания.
           </p>
         </div>
 
@@ -769,7 +769,7 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
           <button class="sticky mint sticky-interactive" type="button" aria-expanded="false">
             <p class="hand-note"><span>Anti-rebinding SSRF</span><span class="sticky-hint">код ↻</span></p>
             <h3>_SafeResolver в TCPConnector</h3>
-            <p>Проверка приватных IP на этапе резолва внутри <code>aiohttp</code> с <code>ttl_dns_cache=0</code> и отключёнными редиректами.</p>
+            <p>Проверка приватных IP на этапе резолва внутри <code>aiohttp</code> с <code>ttl_dns_cache=0</code> и ручной проверкой до 5 редиректов.</p>
             <div class="sticky-code">connector = aiohttp.TCPConnector(
     resolver=_SafeResolver(allow_private=False),
     ttl_dns_cache=0,
@@ -780,7 +780,7 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
             <p class="hand-note"><span>Zero-trust + JSON</span><span class="sticky-hint">код ↻</span></p>
             <h3>IDOR, CSV и Observability</h3>
             <p>SQL-фильтр по <code>user_id</code>, санитайзер CSV-формул и структурированные JSON-логи для Docker/Loki.</p>
-            <div class="sticky-code">SELECT * FROM tasks WHERE id = ? AND user_id = ?
+            <div class="sticky-code">SELECT * FROM monitors WHERE id = ? AND user_id = ?
 # LOG_FORMAT=json -&gt; {"ts":...,"level":"INFO"}</div>
           </button>
         </div>
@@ -825,7 +825,7 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
               </button>
             </div>
             <p class="hand-log" id="hand-log" aria-live="polite">
-              Локальная симуляция AsyncWorkerPool (без реальных сетевых запросов из браузера).
+              Локальная симуляция MonitorScheduler (без реальных сетевых запросов из браузера).
             </p>
           </div>
 
@@ -894,7 +894,7 @@ docker compose up -d --build</pre>
           <path d="M9 26c3-7 7-13 13-15 3-1 6 0 7 2l4 1-4 2c-1 5-4 10-10 12l-4 3-2-3-4-2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
           <circle cx="24" cy="14" r="1.4" fill="currentColor"/>
         </svg>
-        ssrjkk · tt_bot v2.3 · MIT
+        ssrjkk · tt_bot v3.0 · MIT
       </span>
       <span>
         <a href="./showcase/">Интерактивная витрина</a> ·
@@ -914,7 +914,7 @@ docker compose up -d --build</pre>
       <span class="kbd">ESC</span>
     </div>
     <ul class="cmdk-list" id="cmdk-list"></ul>
-    <div class="cmdk-foot"><span>↑↓ навигация · Enter выбор</span><span>tt_bot v2.3 palette</span></div>
+    <div class="cmdk-foot"><span>↑↓ навигация · Enter выбор</span><span>tt_bot v3.0 palette</span></div>
   </div>
 </div>
 
@@ -933,7 +933,7 @@ docker compose up -d --build</pre>
       <div class="hk-row"><span>Инспектор узлов 1–5</span><span class="kbd">1 – 5</span></div>
       <div class="hk-row"><span>Эта шпаргалка</span><span class="kbd">?</span></div>
     </div>
-    <div class="cmdk-foot"><span>Навигация без мыши · Zero-CLS</span><span>tt_bot v2.3</span></div>
+    <div class="cmdk-foot"><span>Навигация без мыши · Zero-CLS</span><span>tt_bot v3.0</span></div>
   </div>
 </div>
 
@@ -1061,11 +1061,11 @@ docker compose up -d --build</pre>
 
   /* Architecture sketch notes */
   const SKETCH_NOTES = {
-    router: '<code>src/handlers.py + src/middlewares.py</code> — <code>ThrottleMiddleware</code> гасит спам-клики (0.4с), команды <code>/add</code>, <code>/status</code>, <code>/incidents</code> и все callback-и изолированы по <code>user_id</code>, а неизвестные URL получают мгновенную подсказку вместо молчания.',
-    pool: '<code>src/services.py → AsyncWorkerPool</code> — дедупликация очереди <code>_in_flight</code>, параллельный запуск <code>Проверить все</code> и <code>Перепроверить упавшие</code>, изоляция падений пробника и <code>stop(drain_timeout=10)</code>.',
-    prober: '<code>src/probes.py → EndpointProber</code> — <code>_SafeResolver</code> блокирует приватные IP и DNS rebinding (<code>ttl_dns_cache=0</code>), проверяет HTTP-код, подстроку ответа (до 64 КБ), срок SSL-сертификата и TCP-порты.',
-    db: '<code>src/database.py → DatabaseRepository</code> — SQLite WAL + <code>busy_timeout=5000</code>, авто-миграция схемы v1 → v2.3, per-monitor SLA 24ч, история 10 проверок (<code>🟩🟩🟥🟩🟩</code>) и P95.',
-    alerts: '<code>src/services.py → MonitorScheduler + src/main.py</code> — авто-опрос каждые 1/5/15 мин, настраиваемый порог алертов (1..3 ошибки) в карточке и уведомление о восстановлении.'
+    router: '<code>src/interfaces/telegram/routers/ + middlewares.py</code> — <code>ThrottleMiddleware</code> гасит спам-клики (0.4с), команды <code>/add</code>, <code>/status</code>, <code>/incidents</code> и все callback-и изолированы по <code>user_id</code>, а неизвестные URL получают мгновенную подсказку вместо молчания.',
+    pool: '<code>src/core/scheduler.py → MonitorScheduler</code> — семафор <code>max_concurrent=30</code>, дедупликация <code>_in_flight</code>, параллельный запуск <code>Проверить все</code> и <code>Перепроверить упавшие</code>, изоляция падений пробника и корректное завершение через <code>stop()</code>.',
+    prober: '<code>src/probes/engine.py → ProbeEngine</code> — <code>_SafeResolver</code> блокирует приватные IP и DNS rebinding (<code>ttl_dns_cache=0</code>), проверяет HTTP-код, подстроку ответа (до 64 КБ), срок SSL-сертификата, TCP-порты и Web3 JSON-RPC.',
+    db: '<code>src/storage/sqlite_repo.py → SQLiteRepository</code> — SQLite WAL + <code>busy_timeout=5000</code>, авто-миграция схемы v1 → v3.0, per-monitor SLA 24ч, история 10 проверок (<code>🟩🟩🟥🟩🟩</code>) и P95.',
+    alerts: '<code>src/core/scheduler.py + src/core/incident_engine.py</code> — авто-опрос каждые 1/5/15 мин, настраиваемый порог алертов (1..3 ошибки) в карточке и уведомление о восстановлении.'
   };
   const sketchNote = document.getElementById("sketch-note");
   document.querySelectorAll(".sketch-node").forEach(btn => {
@@ -1225,7 +1225,7 @@ docker compose up -d --build</pre>
     running = true;
     items.forEach(it => { it.state = "checking"; });
     render();
-    logEl.textContent = `AsyncWorkerPool: 3 воркера проверяют ${items.length} эндпоинтов…`;
+    logEl.textContent = `MonitorScheduler: 3 воркера проверяют ${items.length} эндпоинтов…`;
 
     const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const stepDelay = reduced ? 0 : 190;
