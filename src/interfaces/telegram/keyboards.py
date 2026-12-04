@@ -25,6 +25,11 @@ def main_menu_kb() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text="🔄 Проверить все", callback_data="m:runall"),
                 InlineKeyboardButton(text="📊 Статистика", callback_data="menu:stats"),
             ],
+            [
+                InlineKeyboardButton(
+                    text="Дерево зависимостей", callback_data="menu:tree"
+                )
+            ],
         ]
     )
 
@@ -169,6 +174,33 @@ def delete_confirm_kb(monitor_id: int) -> InlineKeyboardMarkup:
                     text="✖️ Отмена", callback_data=f"m:view:{monitor_id}"
                 ),
             ]
+        ]
+    )
+
+
+def impact_kb(monitor_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="↻ Перепроверить поддерево",
+                    callback_data=f"tree:recheck:{monitor_id}",
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="‖ Обслуживание 30м",
+                    callback_data=f"tree:maintenance:{monitor_id}:30",
+                ),
+                InlineKeyboardButton(
+                    text="▸ Снять окно",
+                    callback_data=f"tree:maintenance:{monitor_id}:0",
+                ),
+            ],
+            [
+                InlineKeyboardButton(text="← Дерево", callback_data="menu:tree"),
+                InlineKeyboardButton(text="⬅️ Меню", callback_data="menu:home"),
+            ],
         ]
     )
 

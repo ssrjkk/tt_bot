@@ -30,7 +30,7 @@ class StorageRepository(Protocol):
         user_id: int,
         *,
         status_filter: str = "all",
-        limit: int = 50,
+        limit: Optional[int] = 50,
         offset: int = 0,
     ) -> List[MonitorDTO]: ...
 

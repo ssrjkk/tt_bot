@@ -467,6 +467,15 @@ async def test_monitor_list_status_filters_and_pagination(repo):
     assert [m.id for m in second_page] == [failed, completed]
     assert await repo.get_user_monitors(42, limit=2, offset=4) == []
 
+    # Страница списка — это только список. Дереву нужен весь реестр: обрезанный
+    # по лимиту набор превращает узел с предком на следующей странице в корень.
+    for idx in range(55):
+        await _create_monitor(repo, title=f"Bulk {idx}")
+    assert len(await repo.get_user_monitors(42)) == 50
+    full = await repo.get_user_monitors(42, limit=None)
+    assert len(full) == 59
+    assert [m.id for m in full] == sorted((m.id for m in full), reverse=True)
+
 
 @pytest.mark.asyncio
 async def test_probe_batch_atomicity_logs_and_user_stats(repo):

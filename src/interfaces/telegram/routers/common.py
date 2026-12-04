@@ -42,14 +42,20 @@ async def cmd_start(message: Message, repo: StorageRepository) -> None:
 async def cmd_help(message: Message) -> None:
     await message.answer(
         "<b>Команды tt_bot v3.0</b>\n"
-        "• <code>/add Name https://url [sec]</code> — добавить монитор\n"
+        "• <code>/add Название https://url [sec]</code> — добавить монитор\n"
         "• <code>/expect ID text|-</code> — проверка подстроки\n"
         "• <code>/contract ID json|-</code> — JSON-контракт\n"
         "• <code>/header ID Name Value|-</code> — секретный заголовок\n"
         "• <code>/public ID</code> — публикация на /status\n"
+        "• <code>/link ID PARENT|-</code> — связь в дереве\n"
+        "• <code>/tree</code> — дерево мониторов\n"
+        "• <code>/impact ID</code> — зависимые сервисы\n"
+        "• <code>/recheck ID</code> — перепроверить поддерево\n"
+        "• <code>/maintenance ID 30|-</code> — окно обслуживания\n"
         "• <code>/incidents</code> — инциденты (Ack/Silence/AI)\n"
         "• <code>/heartbeats</code> / <code>/hb_add Name [sec]</code>\n"
-        "• <code>/status</code>, <code>/stats</code>, <code>/export</code>",
+        "• <code>/status</code>, <code>/stats</code>, <code>/export</code>\n"
+        "• <code>/cancel</code> — выйти из анкеты создания",
         parse_mode="HTML",
     )
 

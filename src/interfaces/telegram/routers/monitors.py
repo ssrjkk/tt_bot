@@ -79,19 +79,51 @@ async def _render_monitors_list(
     )
 
 
+_ADD_USAGE = "Использование: <code>/add Название https://example.com [сек]</code>"
+_DEFAULT_ADD_INTERVAL_SEC = 60
+
+
+def parse_add_args(text: Optional[str]) -> tuple[str, str, int]:
+    """(название, эндпоинт, секунды) из «/add Мой API https://x.test 30».
+
+    Название может быть из нескольких слов: эндпоинтом считаем первый токен со
+    схемой, а если схемы нет — первый токен, похожий на хост (с точкой).
+    """
+    parts = (text or "").split()
+    if len(parts) < 3:
+        raise ValueError(_ADD_USAGE)
+    scheme_idx = next((i for i in range(1, len(parts)) if "://" in parts[i]), None)
+    host_idx = next((i for i in range(1, len(parts)) if "." in parts[i]), None)
+    ep_idx = scheme_idx if scheme_idx is not None else host_idx
+    if ep_idx is None:
+        raise ValueError(f"Эндпоинт не найден. {_ADD_USAGE}")
+    title = " ".join(parts[1:ep_idx]).strip()[:80]
+    if not title:
+        raise ValueError("Название монитора не может быть пустым.")
+    tail_start = ep_idx + 1
+    tail = parts[tail_start:]
+    if len(tail) > 1:
+        raise ValueError(f"Слишком много аргументов. {_ADD_USAGE}")
+    if not tail:
+        return title, parts[ep_idx], _DEFAULT_ADD_INTERVAL_SEC
+    try:
+        interval = int(tail[0])
+    except ValueError:
+        raise ValueError("Интервал в секундах должен быть числом.") from None
+    if interval < 0:
+        raise ValueError("Интервал в секундах должен быть не меньше нуля.")
+    return title, parts[ep_idx], interval
+
+
 @router.message(Command("add"))
 async def cmd_add_monitor(message: Message, repo: StorageRepository) -> None:
     if not message.from_user:
         return
-    parts = (message.text or "").split()
-    if len(parts) < 3:
-        await message.answer(
-            "Использование: <code>/add Название https://example.com [сек]</code>",
-            parse_mode="HTML",
-        )
+    try:
+        title, raw_url, interval = parse_add_args(message.text)
+    except ValueError as exc:
+        await message.answer(str(exc), parse_mode="HTML")
         return
-    title, raw_url = parts[1][:80], parts[2]
-    interval = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 60
     try:
         endpoint = normalize_endpoint(raw_url)
     except ValueError as exc:
@@ -103,7 +135,7 @@ async def cmd_add_monitor(message: Message, repo: StorageRepository) -> None:
             user_id=message.from_user.id,
             workspace_id=message.from_user.id,
             title=title,
-            category="backend",
+            category="infra" if endpoint.startswith("tcp://") else "backend",
             target_endpoint=endpoint,
             check_interval_sec=max(0, interval),
         )

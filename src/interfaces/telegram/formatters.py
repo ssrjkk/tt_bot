@@ -1,5 +1,6 @@
 import html
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.core.models import (
     ExecutionLogDTO,
@@ -137,3 +138,195 @@ def render_stats_text(stats: Dict[str, Any]) -> str:
         f"▪️ SLA 24ч: <code>{build_sla_meter(sla)} {sla:.2f}%</code>\n"
         f"▪️ Latency P95: <code>{stats.get('p95_ms', 0)} ms</code>"
     )
+
+
+TREE_MARKS = {"completed": "✓", "failed": "✗", "pending": "—", "running": "→"}
+TREE_MAX_DEPTH = 6
+TREE_CHAR_BUDGET = 3500
+
+
+def parse_maintenance_until(value: Optional[str]) -> Optional[datetime]:
+    """Момент конца окна, если оно ещё открыто; просроченное окно не активно."""
+    if not value:
+        return None
+    try:
+        until = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=timezone.utc)
+    return until if until > datetime.now(timezone.utc) else None
+
+
+def maintenance_until_text(value: Optional[str]) -> Optional[str]:
+    until = parse_maintenance_until(value)
+    if until is None:
+        return None
+    return until.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def effective_maintenance_map(monitors: List[MonitorDTO]) -> Dict[int, str]:
+    """Окно предка действует на всё поддерево: снимается только своё."""
+    by_id = {m.id: m for m in monitors if m.id is not None}
+    cache: Dict[int, Optional[datetime]] = {}
+
+    def resolve(monitor_id: int, seen: set) -> Optional[datetime]:
+        if monitor_id in cache:
+            return cache[monitor_id]
+        if monitor_id in seen:
+            return None
+        mon = by_id.get(monitor_id)
+        if mon is None:
+            return None
+        candidates = [parse_maintenance_until(mon.maintenance_until)]
+        if mon.parent_id in by_id:
+            candidates.append(resolve(mon.parent_id, seen | {monitor_id}))
+        active = [value for value in candidates if value is not None]
+        result = max(active) if active else None
+        cache[monitor_id] = result
+        return result
+
+    result: Dict[int, str] = {}
+    for monitor_id in by_id:
+        until = resolve(monitor_id, set())
+        if until is not None:
+            result[monitor_id] = until.isoformat()
+    return result
+
+
+def split_tree(monitors: List[MonitorDTO]) -> Tuple[dict, Dict[int, List[int]], list]:
+    by_id = {m.id: m for m in monitors if m.id is not None}
+    kids: Dict[int, List[int]] = {}
+    roots: List[int] = []
+    for mon in monitors:
+        parent = by_id.get(mon.parent_id if mon.parent_id is not None else -1)
+        if parent is None or parent.id == mon.id:
+            roots.append(mon.id)
+        else:
+            kids.setdefault(parent.id, []).append(mon.id)
+    return by_id, kids, roots
+
+
+def tree_line(
+    mon: MonitorDTO,
+    branch: str,
+    note: str = "",
+    maintenance_until: Optional[str] = None,
+) -> str:
+    mark = TREE_MARKS.get(mon.status, "—")
+    pause = " · пауза" if not mon.enabled else ""
+    raw = maintenance_until or mon.maintenance_until
+    maintenance = " · обслуживание" if maintenance_until_text(raw) else ""
+    title = html.escape((mon.title or "")[:32])
+    return (
+        f"{branch}{mark} <b>#{mon.id}</b> {title} "
+        f"<code>{html.escape(mon.status.upper())}</code>{pause}{maintenance}{note}"
+    )
+
+
+def walk_tree(
+    by_id: dict,
+    kids: Dict[int, List[int]],
+    seen: set,
+    lines: List[str],
+    monitor_id: int,
+    depth: int,
+    maintenance: Dict[int, str],
+) -> None:
+    seen.add(monitor_id)
+    for idx, child_id in enumerate(kids.get(monitor_id, [])):
+        branch = "  " * depth + ("└─ " if idx == len(kids[monitor_id]) - 1 else "├─ ")
+        child = by_id[child_id]
+        if child_id in seen:
+            note = " · ⟲ цикл"
+        elif depth >= TREE_MAX_DEPTH:
+            note = " · глубина обрезана"
+        else:
+            note = ""
+        lines.append(tree_line(child, branch, note, maintenance.get(child_id)))
+        if not note:
+            walk_tree(by_id, kids, seen, lines, child_id, depth + 1, maintenance)
+
+
+def join_tree_lines(lines: List[str]) -> List[str]:
+    """Обрезаем по бюджету символов: Telegram режет сообщение на 4096."""
+    body: List[str] = []
+    used = 0
+    for line in lines:
+        used += len(line) + 1
+        if used > TREE_CHAR_BUDGET:
+            break
+        body.append(line)
+    if len(body) < len(lines):
+        body.append(f"<i>… ещё {len(lines) - len(body)} узлов</i>")
+    return body
+
+
+def render_tree_text(monitors: List[MonitorDTO]) -> str:
+    if not monitors:
+        return (
+            "<b>Дерево мониторов пусто.</b>\n"
+            "Добавьте сервис: <code>/add Название https://url [сек]</code>"
+        )
+    by_id, kids, roots = split_tree(monitors)
+    maintenance = effective_maintenance_map(monitors)
+    lines: List[str] = []
+    seen: set = set()
+    for root_id in roots:
+        lines.append(
+            tree_line(by_id[root_id], "", maintenance_until=maintenance.get(root_id))
+        )
+        walk_tree(by_id, kids, seen, lines, root_id, 0, maintenance)
+    outside = [mon for mon in monitors if mon.id not in seen]
+    if outside:
+        lines.append("\n<b>Вне дерева:</b>")
+        for mon in outside:
+            note = f" · предок #{mon.parent_id} вне дерева"
+            lines.append(tree_line(mon, "", note, maintenance.get(mon.id)))
+    links = sum(
+        1 for mon in monitors if mon.parent_id in by_id and mon.parent_id != mon.id
+    )
+    header = f"<b>Дерево мониторов</b> · узлов {len(monitors)} · связей {links}\n\n"
+    return header + "\n".join(join_tree_lines(lines))
+
+
+def render_recheck_text(monitor_id: int, queued: int) -> str:
+    if not queued:
+        return "Нет активных узлов для перепроверки: все на паузе или уже в очереди."
+    return f"↻ Поддерево <b>#{monitor_id}</b>: в очередь <b>{queued}</b> узлов."
+
+
+def render_maintenance_text(
+    count: int, until: Optional[str], root: MonitorDTO, subtree: List[MonitorDTO]
+) -> str:
+    moment = maintenance_until_text(until)
+    if until is None:
+        action = f"снято с <b>{count}</b> узлов"
+    else:
+        action = f"включено до <code>{moment}</code> на <b>{count}</b> узлах"
+    return f"✓ Обслуживание: {action}.\n\n" + render_impact_text(root, subtree)
+
+
+def render_impact_text(root: MonitorDTO, subtree: List[MonitorDTO]) -> str:
+    by_id, kids, _ = split_tree(subtree)
+    descendants = [mon for mon in subtree if mon.id != root.id]
+    down = sum(mon.status == "failed" for mon in descendants)
+    up = sum(mon.status == "completed" for mon in descendants)
+    paused = sum(not mon.enabled for mon in descendants)
+    maintenance = effective_maintenance_map(subtree)
+    covered = sum(mon.id in maintenance for mon in descendants)
+    title = html.escape((root.title or "")[:32])
+    lines = [
+        f"<b>Воздействие #{root.id} {title}</b>",
+        f"· Корень: <code>{html.escape(root.status.upper())}</code> · "
+        f"зависимых: {len(descendants)}",
+        f"· UP: {up} · DOWN: {down} · пауза: {paused} · " f"обслуживание: {covered}",
+    ]
+    if descendants:
+        tree_lines = [tree_line(root, "", maintenance_until=maintenance.get(root.id))]
+        walk_tree(by_id, kids, set(), tree_lines, root.id, 0, maintenance)
+        lines.extend(["", *join_tree_lines(tree_lines)])
+    else:
+        lines.append("· Зависимых сервисов нет — ветка не затрагивает другие узлы.")
+    lines.append(f"\n<code>/recheck {root.id}</code> — перепроверить всё поддерево")
+    return "\n".join(lines)

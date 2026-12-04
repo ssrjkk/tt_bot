@@ -5,6 +5,7 @@ from src.interfaces.telegram.routers import (
     heartbeats,
     incidents,
     monitors,
+    tree,
 )
 
 
@@ -13,4 +14,5 @@ def setup_routers(dp: Dispatcher) -> None:
     dp.include_router(monitors.router)
     dp.include_router(incidents.router)
     dp.include_router(heartbeats.router)
+    dp.include_router(tree.router)
     dp.include_router(common.router)

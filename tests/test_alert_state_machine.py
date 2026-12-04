@@ -83,8 +83,8 @@ class _Harness:
         return await self.scheduler.execute_now(monitor_id, user_id=USER)
 
     async def settle(self) -> None:
-        while self.scheduler.pending_cascades:
-            await asyncio.gather(*list(self.scheduler.pending_cascades))
+        while self.scheduler.pending_runs:
+            await asyncio.gather(*list(self.scheduler.pending_runs))
 
     async def state(self, monitor_id: int):
         await self.repo.flush_batch_queue()
@@ -318,14 +318,14 @@ async def test_stop_cancels_pending_recovery_cascades(tmp_path):
         await h.scheduler.execute_now(parent, user_id=USER)
         parent_ok = True
         await h.scheduler.execute_now(parent, user_id=USER)
-        assert h.scheduler.pending_cascades
+        assert h.scheduler.pending_runs
         # Отмена обёртки каскада не отменяет сам прогон: он спрятан под shield.
         # Без явной отмены внутреннего таска проверка дописала бы монитор после
         # остановки планировщика.
         running = [t for t in h.scheduler._runs.values() if not t.done()]
         assert running
         await h.scheduler.stop()
-        assert h.scheduler.pending_cascades == set()
+        assert h.scheduler.pending_runs == set()
         assert h.scheduler._runs == {}
         assert all(task.cancelled() for task in running)
         release.set()

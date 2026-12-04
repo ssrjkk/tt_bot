@@ -706,7 +706,7 @@ class SQLiteRepository:
         user_id: int,
         *,
         status_filter: str = "all",
-        limit: int = 50,
+        limit: Optional[int] = 50,
         offset: int = 0,
     ) -> List[MonitorDTO]:
         sql = (
@@ -717,8 +717,12 @@ class SQLiteRepository:
         if status_filter in {"completed", "failed", "pending"}:
             sql += " AND status = ?"
             params.append(status_filter)
-        sql += " ORDER BY id DESC LIMIT ? OFFSET ?"
-        params.extend([limit, offset])
+        sql += " ORDER BY id DESC"
+        # limit=None — весь реестр: дерево обязано показывать связи целиком,
+        # иначе узел выглядит корнем, хотя его предок просто не попал в выборку.
+        if limit is not None:
+            sql += " LIMIT ? OFFSET ?"
+            params.extend([limit, offset])
         cur = await self._db().execute(sql, tuple(params))
         return [_row_to_monitor(r) for r in await cur.fetchall()]
 

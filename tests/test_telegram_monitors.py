@@ -36,7 +36,7 @@ async def test_add_monitor_command_paths(repo, message_factory, monkeypatch):
     await monitors.cmd_add_monitor(usage, repo)
     assert "Использование" in usage.answers[0][0]
 
-    invalid = message_factory("/add API bad")
+    invalid = message_factory("/add API https://bad")
     original_normalize = monitors.normalize_endpoint
 
     def reject_endpoint(_raw):
@@ -46,6 +46,11 @@ async def test_add_monitor_command_paths(repo, message_factory, monkeypatch):
     await monitors.cmd_add_monitor(invalid, repo)
     monkeypatch.setattr(monitors, "normalize_endpoint", original_normalize)
     assert "Некорректный адрес" in invalid.answers[0][0]
+
+    missing = message_factory("/add API совсем-не-адрес")
+    await monitors.cmd_add_monitor(missing, repo)
+    assert "Эндпоинт не найден" in missing.answers[0][0]
+    assert await repo.get_user_monitors(42) == []
 
     created = message_factory("/add API example.com 30")
     await monitors.cmd_add_monitor(created, repo)
@@ -60,6 +65,46 @@ async def test_add_monitor_command_paths(repo, message_factory, monkeypatch):
     items = await repo.get_user_monitors(42)
     assert len(items) == 2
     assert items[0].check_interval_sec == 60
+    # TCP-эндпоинт попадает в свою категорию без шага в анкете.
+    assert items[0].category == "infra"
+    assert items[1].category == "backend"
+
+
+def test_add_parser_accepts_multiword_titles():
+    assert monitors.parse_add_args("/add Мой Первый API https://x.test 30") == (
+        "Мой Первый API",
+        "https://x.test",
+        30,
+    )
+    assert monitors.parse_add_args("/add Сайт example.com") == (
+        "Сайт",
+        "example.com",
+        60,
+    )
+    assert monitors.parse_add_args("/add Worker tcp://w.test:9000 0") == (
+        "Worker",
+        "tcp://w.test:9000",
+        0,
+    )
+    long_title = monitors.parse_add_args("/add " + "слово " * 40 + "https://x.test")
+    assert len(long_title[0]) == 80
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("/add", "Использование"),
+        ("/add ТолькоНазвание", "Использование"),
+        ("/add API совсем не адрес", "Эндпоинт не найден"),
+        ("/add https://x.test лишний", "Название монитора не может быть пустым"),
+        ("/add API https://x.test 1 2", "Слишком много аргументов"),
+        ("/add API https://x.test минуту", "должен быть числом"),
+        ("/add API https://x.test -5", "не меньше нуля"),
+    ],
+)
+def test_add_parser_rejects_ambiguous_arguments(text, reason):
+    with pytest.raises(ValueError, match=reason):
+        monitors.parse_add_args(text)
 
 
 @pytest.mark.asyncio

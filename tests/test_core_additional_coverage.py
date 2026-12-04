@@ -365,8 +365,16 @@ def test_formatter_edge_paths():
 def test_router_registration_and_url_redaction_boundaries():
     dp = Dispatcher()
     setup_routers(dp)
-    assert len(dp.sub_routers) == 4
-    assert dp.sub_routers[-1].name == "common"
+    assert len(dp.sub_routers) == 5
+    # common с fallback-хендлером обязан идти последним, иначе он перехватит
+    # /link и /tree раньше доменного роутера.
+    assert [r.name for r in dp.sub_routers] == [
+        "monitors",
+        "incidents",
+        "heartbeats",
+        "tree",
+        "common",
+    ]
     assert redact_url("not a url") == "not a url"
     assert redact_url("") == ""
 

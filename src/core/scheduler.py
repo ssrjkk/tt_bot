@@ -2,7 +2,7 @@ import asyncio
 import logging
 import random
 import time
-from typing import Awaitable, Callable, Dict, Optional, Set, Tuple
+from typing import Awaitable, Callable, Dict, List, Optional, Set, Tuple
 
 from src.core.incident_engine import IncidentEngine
 from src.core.models import (
@@ -42,7 +42,7 @@ class MonitorScheduler:
         self.rollup_retention_days = rollup_retention_days
         self._sem = asyncio.Semaphore(max_concurrent)
         self._runs: Dict[int, asyncio.Task[ProbeResult]] = {}
-        self.pending_cascades: Set[asyncio.Task[ProbeResult]] = set()
+        self.pending_runs: Set[asyncio.Task[ProbeResult]] = set()
         self._probe_override = probe_override
         self._stop_event = asyncio.Event()
         self._task: Optional[asyncio.Task[None]] = None
@@ -68,12 +68,12 @@ class MonitorScheduler:
         # Каскадная обёртка ждёт свой прогон под shield, поэтому отменять надо
         # оба списка: иначе проверка дописала бы строку монитора уже после
         # остановки планировщика.
-        runs = list(self.pending_cascades) + list(self._runs.values())
+        runs = list(self.pending_runs) + list(self._runs.values())
         for run in runs:
             run.cancel()
         if runs:
             await asyncio.gather(*runs, return_exceptions=True)
-        self.pending_cascades.clear()
+        self.pending_runs.clear()
         self._runs.clear()
         await self.incidents.batcher.drain()
 
@@ -192,29 +192,39 @@ class MonitorScheduler:
             return res
 
     async def run_monitor_children(self, monitor_id: int, user_id: int) -> int:
-        """Один уровень вниз: потомки вернувшегося родителя.
-
-        Детей не ждём: родитель держит слот семафора, и ожидание дочерних слотов
-        на глубоком дереве взаимоблокировало бы пул при малом MAX_CONCURRENT_PROBES.
-        """
+        """Один уровень вниз: потомки вернувшегося родителя."""
         children = await self.repo.get_monitor_children(monitor_id, user_id)
+        return self._spawn_runs(children)
+
+    async def run_monitor_subtree(self, monitor_id: int, user_id: int) -> int:
+        """Всё поддерево узла: ручной /recheck идёт тем же огнём, что и каскад."""
+        subtree = await self.repo.get_monitor_subtree(monitor_id, user_id)
+        return self._spawn_runs(subtree)
+
+    def _spawn_runs(self, monitors: List[MonitorDTO]) -> int:
+        """Заводит прогоны и не ждёт их.
+
+        Ожидание дочерних слотов внутри родительского взаимоблокировало бы пул
+        на глубоком дереве при малом MAX_CONCURRENT_PROBES: родитель держит свой
+        слот, пока дети стоят в очереди за свободными.
+        """
         queued = 0
-        for child in children:
-            if child.id is None or not child.enabled or child.id in self._runs:
+        for mon in monitors:
+            if mon.id is None or not mon.enabled or mon.id in self._runs:
                 continue
-            run = asyncio.create_task(self._run_single(child))
-            self.pending_cascades.add(run)
-            run.add_done_callback(self._drain_cascade)
+            run = asyncio.create_task(self._run_single(mon))
+            self.pending_runs.add(run)
+            run.add_done_callback(self._drain_run)
             queued += 1
         return queued
 
-    def _drain_cascade(self, finished: "asyncio.Task[ProbeResult]") -> None:
-        self.pending_cascades.discard(finished)
+    def _drain_run(self, finished: "asyncio.Task[ProbeResult]") -> None:
+        self.pending_runs.discard(finished)
         if finished.cancelled():
             return
         exc = finished.exception()
         if exc is not None:
-            logger.warning("Recovery cascade probe failed: %s", exc)
+            logger.warning("Detached probe failed: %s", exc)
 
     async def run_all_user_monitors(
         self, user_id: int, *, only_failed: bool = False

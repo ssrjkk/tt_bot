@@ -54,12 +54,19 @@ async def _register_commands(bot: Bot) -> None:
             BotCommand(command="add", description="Добавить монитор"),
             BotCommand(command="status", description="Сводка статуса"),
             BotCommand(command="incidents", description="Активные инциденты"),
+            BotCommand(command="link", description="Связать мониторы в дерево"),
+            BotCommand(command="tree", description="Дерево мониторов"),
+            BotCommand(command="impact", description="Зависимые сервисы"),
+            BotCommand(command="recheck", description="Перепроверить поддерево"),
+            BotCommand(command="maintenance", description="Окно обслуживания"),
             BotCommand(command="heartbeats", description="Heartbeats"),
             BotCommand(command="expect", description="Проверка подстроки"),
             BotCommand(command="contract", description="JSON-контракт"),
             BotCommand(command="header", description="Секретный заголовок"),
             BotCommand(command="stats", description="Статистика 24ч"),
             BotCommand(command="export", description="Экспорт CSV"),
+            BotCommand(command="cancel", description="Отменить анкету"),
+            BotCommand(command="help", description="Список команд"),
         ]
     )
 
