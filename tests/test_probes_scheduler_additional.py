@@ -328,33 +328,57 @@ def test_json_contract_rejects_malformed_inputs(body, rules, message):
     [
         ("Jan 11 00:00:00 2026 GMT", 10),
         ("Dec 31 23:59:59 2025 GMT", -1),
+        # RFC 2822 дополняет однозначный день вторым пробелом: strptime с «%d »
+        # на таком формате падает, а сертификат именно так и приходит.
+        ("Jan  5 00:00:00 2026 GMT", 4),
+        ("11 Jan 2026 00:00:00 +0000", 10),
+        # Сертификат без зоны в notAfter тоже встречается: наивную дату надо
+        # считать UTC, иначе вычитание из aware-времени падает.
+        ("Jan 11 00:00:00 2026", 10),
     ],
 )
 def test_parse_cert_days_left_uses_utc_floor(frozen_engine_time, not_after, expected):
     assert parse_cert_days_left(not_after) == expected
 
 
+def test_parse_cert_days_left_rejects_garbage(frozen_engine_time):
+    with pytest.raises((ValueError, TypeError)):
+        parse_cert_days_left("when the moon is high")
+
+
 @pytest.mark.parametrize(
-    "response",
+    ("response", "reason"),
     [
-        SimpleNamespace(connection=None),
-        SimpleNamespace(connection=SimpleNamespace(transport=None)),
-        SimpleNamespace(
-            connection=SimpleNamespace(
-                transport=SimpleNamespace(get_extra_info=lambda _name: None)
-            )
+        (SimpleNamespace(connection=None), "нет данных о TLS-транспорте"),
+        (
+            SimpleNamespace(connection=SimpleNamespace(transport=None)),
+            "нет данных о TLS-транспорте",
         ),
-        _tls_response({}),
-        _tls_response({"serialNumber": "123"}),
+        (
+            SimpleNamespace(
+                connection=SimpleNamespace(
+                    transport=SimpleNamespace(get_extra_info=lambda _name: None)
+                )
+            ),
+            "соединение не TLS",
+        ),
+        (_tls_response({}), "сертификат без notAfter"),
+        (_tls_response({"serialNumber": "123"}), "сертификат без notAfter"),
     ],
 )
-def test_extract_peer_cert_days_handles_missing_tls_metadata(response):
-    assert _extract_peer_cert_days(response) is None
+def test_extract_peer_cert_days_reports_why_tls_metadata_is_unusable(response, reason):
+    assert _extract_peer_cert_days(response) == (None, reason)
+
+
+def test_extract_peer_cert_days_names_unparseable_expiry(frozen_engine_time):
+    days, reason = _extract_peer_cert_days(_tls_response({"notAfter": "later"}))
+    assert days is None
+    assert "notAfter 'later'" in reason
 
 
 def test_extract_peer_cert_days_reads_expiry(frozen_engine_time):
     response = _tls_response({"notAfter": "Jan 11 00:00:00 2026 GMT"})
-    assert _extract_peer_cert_days(response) == 10
+    assert _extract_peer_cert_days(response) == (10, None)
 
 
 def test_strip_cross_origin_headers_preserves_input_and_non_default_ports():
@@ -526,6 +550,36 @@ async def test_http_verify_ssl_false_skips_expiry_and_certificate_validation(
 
 
 @pytest.mark.asyncio
+async def test_plain_http_probe_needs_no_certificate(http_boundary):
+    http_boundary([FakeResponse(body=b"healthy")])
+    result = await ProbeEngine().probe(
+        _monitor(endpoint="http://api.test/health", expected_text="healthy")
+    )
+    assert result == ProbeResult(True, "HTTP 200 OK", 200, None)
+
+
+@pytest.mark.asyncio
+async def test_http_without_readable_ssl_expiry_fails_closed(http_boundary):
+    # Просроченный сертификат остаётся HTTP 200: если срок не прочитан,
+    # «не знаю» не имеет права превращаться в «работает».
+    boundary = http_boundary([FakeResponse(body=b"healthy")])
+    result = await ProbeEngine().probe(_monitor(expected_text="healthy"))
+    assert result.ok is False
+    assert result.details == "Срок SSL недоступен: нет данных о TLS-транспорте"
+    assert result.ssl_days_left is None
+    assert boundary.dns.calls
+
+
+@pytest.mark.asyncio
+async def test_http_ssl_min_days_zero_opts_out_of_expiry_check(http_boundary):
+    http_boundary([FakeResponse(body=b"healthy")])
+    result = await ProbeEngine().probe(
+        _monitor(expected_text="healthy", ssl_min_days=0)
+    )
+    assert result == ProbeResult(True, "HTTP 200 OK", 200, None)
+
+
+@pytest.mark.asyncio
 async def test_http_status_failure_preserves_status_and_tls_days(
     http_boundary, frozen_engine_time
 ):
@@ -582,7 +636,7 @@ async def test_http_body_expectation_failures(
     http_boundary, body, monitor_changes, message
 ):
     http_boundary([FakeResponse(body=body)])
-    result = await ProbeEngine().probe(_monitor(**monitor_changes))
+    result = await ProbeEngine().probe(_monitor(**monitor_changes, ssl_min_days=0))
     assert result == ProbeResult(False, message, status_code=200)
 
 
@@ -591,7 +645,9 @@ async def test_http_body_inspection_is_capped(http_boundary):
     chunks = [b"x" * 8192 for _ in range(8)] + [b"healthy"]
     response = FakeResponse(chunks=chunks)
     http_boundary([response])
-    result = await ProbeEngine().probe(_monitor(expected_text="healthy"))
+    result = await ProbeEngine().probe(
+        _monitor(expected_text="healthy", ssl_min_days=0)
+    )
     assert result.ok is False
     assert result.details == "Текст 'healthy' не найден"
     assert response.content.iterated == 8
@@ -654,7 +710,7 @@ async def test_http_non_object_decrypted_headers_are_empty(http_boundary, secret
     boundary = http_boundary([FakeResponse(body=b"ok")])
     encrypted = secret_box.encrypt('["not", "a", "map"]')
     result = await ProbeEngine(secret_box=secret_box).probe(
-        _monitor(headers_encrypted=encrypted)
+        _monitor(headers_encrypted=encrypted, ssl_min_days=0)
     )
     assert result.ok is True
     assert boundary.sessions[0].requests[0].kwargs["headers"] == {}
@@ -683,6 +739,7 @@ async def test_http_redirects_strip_secrets_only_after_origin_change(
             endpoint="https://api.test/start",
             headers_encrypted=encode_headers_map(headers, secret_box),
             json_contract='{"equals": {"status": "ok"}}',
+            ssl_min_days=0,
         )
     )
     assert result == ProbeResult(True, "HTTP 200 OK", 200)
@@ -722,7 +779,7 @@ async def test_http_post_302_redirect_switches_to_get_without_body(
         session,
         "https://api.test/start",
         headers,
-        _monitor(),
+        _monitor(ssl_min_days=0),
         method="POST",
         json_body={"ping": "pong"},
     )
@@ -766,7 +823,7 @@ async def test_http_redirect_without_location_is_evaluated_as_response(
     http_boundary,
 ):
     boundary = http_boundary([FakeResponse(302, body=b"redirect")])
-    result = await ProbeEngine().probe(_monitor(expected_status=302))
+    result = await ProbeEngine().probe(_monitor(expected_status=302, ssl_min_days=0))
     assert result == ProbeResult(True, "HTTP 302 OK", 302)
     assert len(boundary.sessions[0].requests) == 1
 

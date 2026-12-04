@@ -706,7 +706,7 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
           <p class="hand-note"><span>Что внутри v3.0:</span><span>✓</span></p>
           <ul>
             <li><code>HTTP + TCP + SSL</code> + body check</li>
-            <li><code>_SafeResolver</code> anti-rebinding SSRF</li>
+            <li><code>SafeResolver</code> anti-rebinding SSRF</li>
             <li><code>/add</code>, <code>/incidents</code>, <code>Ретрай упавших</code></li>
             <li>SLA 24ч на карточке + порог алертов 1..3</li>
             <li><code>ThrottleMiddleware</code> + JSON-логи</li>
@@ -732,7 +732,7 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
             </button>
             <button class="sketch-node" type="button" aria-pressed="false" data-node="prober">
               <b>3. ProbeEngine</b>
-              <span>HTTP · TCP · SSL · RPC · _SafeResolver</span>
+              <span>HTTP · TCP · SSL · RPC · SafeResolver</span>
             </button>
             <button class="sketch-node" type="button" aria-pressed="false" data-node="db">
               <b>4. SQLite WAL</b>
@@ -761,17 +761,19 @@ html[data-theme="blueprint"] .flt-btn[aria-pressed="true"]{background:var(--pen)
           <button class="sticky sky sticky-interactive" type="button" aria-expanded="false">
             <p class="hand-note"><span>HTTP + SSL + TCP</span><span class="sticky-hint">код ↻</span></p>
             <h3>Реальные пробы + сертификат</h3>
-            <p>Проверка HTTP-кода, подстроки тела (до 64 КБ), срока TLS-сертификата и TCP-портов.</p>
-            <div class="sticky-code">if ssl_days is not None and ssl_days &lt; ssl_min_days:
-    return False, ssl_days, f"SSL истекает через {ssl_days} дн."</div>
+            <p>Проверка HTTP-кода, подстроки тела (до 64 КБ), срока TLS-сертификата и TCP-портов. Нечитаемый срок — это падение пробы, а не «всё хорошо».</p>
+            <div class="sticky-code">if must_read_ssl and ssl_days is None:
+    return False, f"Срок SSL недоступен: {ssl_error}"
+if ssl_days is not None and ssl_days &lt; ssl_min_days:
+    return False, f"SSL истекает через {ssl_days} дн."</div>
           </button>
 
           <button class="sticky mint sticky-interactive" type="button" aria-expanded="false">
             <p class="hand-note"><span>Anti-rebinding SSRF</span><span class="sticky-hint">код ↻</span></p>
-            <h3>_SafeResolver в TCPConnector</h3>
+            <h3>SafeResolver в TCPConnector</h3>
             <p>Проверка приватных IP на этапе резолва внутри <code>aiohttp</code> с <code>ttl_dns_cache=0</code> и ручной проверкой до 5 редиректов.</p>
             <div class="sticky-code">connector = aiohttp.TCPConnector(
-    resolver=_SafeResolver(allow_private=False),
+    resolver=SafeResolver(allow_private=False),
     ttl_dns_cache=0,
 )</div>
           </button>
@@ -1061,9 +1063,9 @@ docker compose up -d --build</pre>
 
   /* Architecture sketch notes */
   const SKETCH_NOTES = {
-    router: '<code>src/interfaces/telegram/routers/ + middlewares.py</code> — <code>ThrottleMiddleware</code> гасит спам-клики (0.4с), команды <code>/add</code>, <code>/status</code>, <code>/incidents</code> и все callback-и изолированы по <code>user_id</code>, а неизвестные URL получают мгновенную подсказку вместо молчания.',
-    pool: '<code>src/core/scheduler.py → MonitorScheduler</code> — семафор <code>max_concurrent=30</code>, дедупликация <code>_in_flight</code>, параллельный запуск <code>Проверить все</code> и <code>Перепроверить упавшие</code>, изоляция падений пробника и корректное завершение через <code>stop()</code>.',
-    prober: '<code>src/probes/engine.py → ProbeEngine</code> — <code>_SafeResolver</code> блокирует приватные IP и DNS rebinding (<code>ttl_dns_cache=0</code>), проверяет HTTP-код, подстроку ответа (до 64 КБ), срок SSL-сертификата, TCP-порты и Web3 JSON-RPC.',
+    router: '<code>src/interfaces/telegram/routers/ + middlewares.py</code> — <code>ThrottleMiddleware</code> гасит спам-клики (0.4с), команды <code>/add</code>, <code>/status</code>, <code>/incidents</code>, дерево (<code>/link</code>, <code>/tree</code>, <code>/impact</code>, <code>/recheck</code>, <code>/maintenance</code>) и все callback-и изолированы по <code>user_id</code>, а неизвестные URL получают мгновенную подсказку вместо молчания.',
+    pool: '<code>src/core/scheduler.py → MonitorScheduler</code> — семафор <code>max_concurrent=30</code>, дедупликация в <code>_runs</code>, параллельный запуск <code>Проверить все</code> и <code>Перепроверить упавшие</code>, каскад и <code>/recheck</code> заводят поддерево отсоединёнными прогонами (<code>pending_runs</code>), изоляция падений пробника и корректное завершение через <code>stop()</code>.',
+    prober: '<code>src/probes/engine.py → ProbeEngine</code> — <code>SafeResolver</code> блокирует приватные IP и DNS rebinding (<code>ttl_dns_cache=0</code>), проверяет HTTP-код, подстроку ответа (до 64 КБ), TCP-порты и Web3 JSON-RPC; срок TLS-сертификата читается из живого соединения без привязки к локали, и нечитаемый срок считается падением пробы.',
     db: '<code>src/storage/sqlite_repo.py → SQLiteRepository</code> — SQLite WAL + <code>busy_timeout=5000</code>, авто-миграция схемы v1 → v3.0, per-monitor SLA 24ч, история 10 проверок (<code>🟩🟩🟥🟩🟩</code>) и P95.',
     alerts: '<code>src/core/scheduler.py + src/core/incident_engine.py</code> — авто-опрос каждые 1/5/15 мин, настраиваемый порог алертов (1..3 ошибки) в карточке и уведомление о восстановлении.'
   };
@@ -1152,7 +1154,7 @@ docker compose up -d --build</pre>
       const strip = it.hist.slice(-10).map(v => `<i class="${v ? 'ok' : 'fail'}"></i>`).join("");
       const isSel = it.id === selectedId;
       const proto = it.ep.startsWith("tcp://") ? "TCP handshake (validated IP)" : "HTTP GET (allow_redirects=False) + TLS cert";
-      const ssrfStatus = /(127\.0\.0\.1|localhost|10\.|169\.254|::1)/i.test(it.ep) ? "BLOCKED (_SafeResolver)" : "PASS (public IP)";
+      const ssrfStatus = /(127\.0\.0\.1|localhost|10\.|169\.254|::1)/i.test(it.ep) ? "BLOCKED (SafeResolver)" : "PASS (public IP)";
       return `<li class="pen-item${isSel ? ' selected' : ''}" data-state="${it.state}">
         <button class="pen-row-btn" type="button" data-select="${it.id}" aria-expanded="${isSel}">
           <span class="check-box" aria-hidden="true">${glyph(it.state)}</span>

@@ -2,7 +2,8 @@ import asyncio
 import json
 import ssl
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from email.utils import parsedate_to_datetime
+from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urljoin, urlparse
 
 import aiohttp
@@ -42,24 +43,40 @@ def strip_cross_origin_headers(
 
 
 def parse_cert_days_left(not_after: str) -> int:
-    expiry = datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z").replace(
-        tzinfo=timezone.utc
-    )
+    """Дни до конца сертификата по ``notAfter`` из ``getpeercert()``.
+
+    ``ssl`` отдаёт RFC-2822 («Jan  5 00:00:00 2035 GMT»): у однозначного дня два
+    пробела, а ``%b``/``%Z`` в ``strptime`` читают имена месяцев и зон через
+    активную локаль. Разбор обязан оставаться локале-независимым.
+    """
+    expiry = parsedate_to_datetime(not_after.strip())
+    if expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.utc)
     return int((expiry - datetime.now(timezone.utc)).total_seconds() // 86400)
 
 
-def _extract_peer_cert_days(resp: aiohttp.ClientResponse) -> Optional[int]:
+def _extract_peer_cert_days(
+    resp: aiohttp.ClientResponse,
+) -> Tuple[Optional[int], Optional[str]]:
+    """(дни, причина) по сертификату живого TLS-соединения.
+
+    Причина нужна потому, что «срок не прочитан» — это не «срок хороший»:
+    без неё монитор с нечитаемым сертификатом всегда выглядел бы здоровым.
+    """
     conn = getattr(resp, "connection", None)
     transport = getattr(conn, "transport", None) if conn else None
     if transport is None:
-        return None
+        return None, "нет данных о TLS-транспорте"
     ssl_obj = transport.get_extra_info("ssl_object")
     if ssl_obj is None:
-        return None
+        return None, "соединение не TLS"
     cert = ssl_obj.getpeercert()
     if not cert or "notAfter" not in cert:
-        return None
-    return parse_cert_days_left(cert["notAfter"])
+        return None, "сертификат без notAfter"
+    try:
+        return parse_cert_days_left(cert["notAfter"]), None
+    except Exception as exc:
+        return None, f"notAfter {cert['notAfter']!r}: {exc}"
 
 
 async def _read_capped_body(resp: aiohttp.ClientResponse) -> bytes:
@@ -258,8 +275,16 @@ class ProbeEngine:
         monitor: MonitorDTO,
     ) -> ProbeResult:
         ssl_days: Optional[int] = None
-        if urlparse(final_url).scheme.lower() == "https" and monitor.verify_ssl:
-            ssl_days = _extract_peer_cert_days(resp)
+        ssl_error: Optional[str] = None
+        # Срок читаем только там, где TLS проверяется: при verify_ssl=False
+        # peercert пустой, и «нет срока» было бы вечной ложной аварией.
+        must_read_ssl = (
+            urlparse(final_url).scheme.lower() == "https"
+            and monitor.verify_ssl
+            and monitor.ssl_min_days > 0
+        )
+        if must_read_ssl:
+            ssl_days, ssl_error = _extract_peer_cert_days(resp)
         body_text = (await _read_capped_body(resp)).decode("utf-8", errors="replace")
         if resp.status != monitor.expected_status:
             return ProbeResult(
@@ -267,6 +292,13 @@ class ProbeEngine:
                 details=f"HTTP {resp.status} (ожидался {monitor.expected_status})",
                 status_code=resp.status,
                 ssl_days_left=ssl_days,
+            )
+        if must_read_ssl and ssl_days is None:
+            return ProbeResult(
+                ok=False,
+                details=f"Срок SSL недоступен: {ssl_error}",
+                status_code=resp.status,
+                ssl_days_left=None,
             )
         if ssl_days is not None and ssl_days < monitor.ssl_min_days:
             return ProbeResult(
