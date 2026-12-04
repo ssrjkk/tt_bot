@@ -1,8 +1,11 @@
 import json
 import logging
+from unittest.mock import AsyncMock
+
+import pytest
 
 from src.interfaces.cli import main as cli_main
-from src.main import JsonLogFormatter
+from src.main import JsonLogFormatter, _register_commands
 
 
 def test_cli_gen_key_validate_backup_and_reencrypt(tmp_path, monkeypatch, capsys):
@@ -40,3 +43,30 @@ def test_json_log_formatter():
     rec = logging.LogRecord("tt", logging.INFO, __file__, 1, "hello", (), None)
     data = json.loads(fmt.format(rec))
     assert data["msg"] == "hello" and data["level"] == "INFO"
+
+
+@pytest.mark.asyncio
+async def test_registered_bot_command_menu_is_the_full_surface():
+    bot = AsyncMock()
+    await _register_commands(bot)
+    names = [cmd.command for cmd in bot.set_my_commands.call_args.args[0]]
+    assert len(names) == len(set(names)), "дубликат в меню команд"
+    assert set(names) == {
+        "start",
+        "add",
+        "status",
+        "incidents",
+        "stats",
+        "export",
+        "help",
+        "cancel",
+        "link",
+        "tree",
+        "impact",
+        "recheck",
+        "maintenance",
+        "heartbeats",
+        "expect",
+        "contract",
+        "header",
+    }

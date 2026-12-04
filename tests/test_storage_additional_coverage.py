@@ -1343,3 +1343,43 @@ async def test_yaml_sync_creates_updates_and_respects_ui_and_workspace(repo, tmp
         "skipped_ui": 0,
     }
     assert len(await repo.get_user_monitors(100)) == 2
+
+
+@pytest.mark.asyncio
+async def test_batch_flush_holds_the_write_lock_until_commit(repo, monkeypatch):
+    """Многошаговая запись не отдаёт commit другой корутине посередине."""
+    await _pause_batch_writer(repo)
+    blocked = await _create_monitor(repo, title="Blocked")
+    await repo.record_probe_outcome(
+        blocked,
+        False,
+        ExecutionLogDTO(None, blocked, "failed", 12.0, "HTTP 503", 503),
+    )
+
+    insert_started = asyncio.Event()
+    allow_insert = asyncio.Event()
+    conn = repo._db()
+    original_execute = conn.execute
+
+    async def execute(sql, parameters=()):
+        if "INSERT INTO execution_logs" in sql:
+            insert_started.set()
+            await allow_insert.wait()
+            raise RuntimeError("injected insert failure")
+        return await original_execute(sql, parameters)
+
+    monkeypatch.setattr(conn, "execute", execute)
+
+    flush = asyncio.create_task(repo.flush_batch_queue())
+    await asyncio.wait_for(insert_started.wait(), 2.0)
+    rival = asyncio.create_task(_create_monitor(repo, title="Rival"))
+    await asyncio.sleep(0.05)
+    assert rival.done() is False, "write lock released mid-transaction"
+
+    allow_insert.set()
+    results = await asyncio.gather(flush, rival, return_exceptions=True)
+    assert isinstance(results[0], RuntimeError)
+    assert isinstance(results[1], int)
+    assert repo._batch_queue.qsize() == 1
+    cur = await original_execute("SELECT COUNT(*) FROM execution_logs")
+    assert (await cur.fetchone())[0] == 0

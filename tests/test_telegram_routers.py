@@ -1,3 +1,5 @@
+import re
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -12,6 +14,8 @@ from src.interfaces.telegram.routers import (
     incidents,
     monitors,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _fake_msg(text: str, user_id: int = 42):
@@ -103,3 +107,26 @@ async def test_incident_ack_and_idor(repo):
     c_owner = _fake_call(f"inc:ack:{inc.id}", user_id=42)
     await incidents.cb_incident_ack(c_owner, repo)
     assert "Ack" in c_owner.answer.call_args.args[0]
+
+
+def test_every_keyboard_callback_is_routed():
+    """Инвариант ARCHITECTURE.md: у каждой кнопки есть обработчик."""
+    telegram = ROOT / "src" / "interfaces" / "telegram"
+    keyboards = (telegram / "keyboards.py").read_text(encoding="utf-8")
+    callbacks = set(re.findall(r'callback_data=f?"([^"{}]+)', keyboards))
+    assert callbacks, "гейт не нашёл ни одной кнопки в keyboards.py"
+
+    sources = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted(telegram.rglob("*.py"))
+        if path.name != "keyboards.py"
+    )
+    exact = set(re.findall(r'F\.data == "([^"]+)"', sources))
+    prefixes = set(re.findall(r'F\.data\.startswith\("([^"]+)"', sources))
+    unrouted = {
+        data
+        for data in callbacks
+        if data not in exact and not any(data.startswith(p) for p in prefixes)
+    }
+    assert unrouted == set()
+    assert "menu:tree" in callbacks
