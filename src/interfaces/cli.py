@@ -31,7 +31,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 async def _run_async(args: argparse.Namespace) -> int:
     settings = load_settings(require_token=False)
-    repo = SQLiteRepository(settings.db_path)
+    repo = SQLiteRepository(
+        settings.db_path,
+        max_tasks_per_user=settings.max_tasks_per_user,
+        max_queue_size=settings.max_queue_size,
+    )
     await repo.init_db()
     try:
         if args.command == "reencrypt-secrets":

@@ -195,7 +195,10 @@ async def test_legacy_v1_migration_adds_log_columns_and_defaults(tmp_path):
         assert logs[0].monitor_id == 7
         assert logs[0].latency_ms == 12.5
         cur = await repository._db().execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == 3
+        assert (await cur.fetchone())[0] == sqlite_repo.SCHEMA_VERSION
+        cur = await repository._db().execute("PRAGMA table_info(monitors)")
+        monitor_columns = {row[1] for row in await cur.fetchall()}
+        assert {"parent_id", "maintenance_until"} <= monitor_columns
     finally:
         await repository.close()
 
@@ -476,6 +479,7 @@ async def test_probe_batch_atomicity_logs_and_user_stats(repo):
         "checks_24h": 0,
         "sla_24h": 100.0,
         "p95_ms": 0.0,
+        "suppressed_24h": 0,
     }
 
     monitor_id = await _create_monitor(repo, title="Completed", status="completed")
@@ -512,6 +516,8 @@ async def test_probe_batch_atomicity_logs_and_user_stats(repo):
                 200 if ok else 503,
                 30 if ok else None,
                 (now - timedelta(minutes=idx)).isoformat(),
+                suppressed=idx == 1,
+                root_monitor_id=monitor_id if idx == 1 else None,
             ),
         )
     assert await repo.flush_batch_queue() == 4
@@ -533,6 +539,21 @@ async def test_probe_batch_atomicity_logs_and_user_stats(repo):
     assert [log.latency_ms for log in logs] == [1000.0, 40.0]
     assert [log.status_code for log in logs] == [None, 200]
     assert logs[0].executed_at is not None
+    suppressed_logs = await repo.get_monitor_logs(monitor_id, user_id=42, limit=10)
+    assert [log.suppressed for log in suppressed_logs] == [
+        False,
+        False,
+        False,
+        True,
+        False,
+    ]
+    assert [log.root_monitor_id for log in suppressed_logs] == [
+        None,
+        None,
+        None,
+        monitor_id,
+        None,
+    ]
     assert await repo.get_monitor_logs(monitor_id, user_id=999) == []
     assert await repo.get_monitor_logs(deleted_id, user_id=42) == []
     assert await repo.get_user_stats(42) == {
@@ -543,6 +564,7 @@ async def test_probe_batch_atomicity_logs_and_user_stats(repo):
         "checks_24h": 4,
         "sla_24h": 75.0,
         "p95_ms": 30.0,
+        "suppressed_24h": 1,
     }
 
 

@@ -71,7 +71,11 @@ async def run_app() -> None:
     secret_box = (
         SecretBox(settings.encryption_keys) if settings.encryption_keys else None
     )
-    repo = SQLiteRepository(settings.db_path)
+    repo = SQLiteRepository(
+        settings.db_path,
+        max_tasks_per_user=settings.max_tasks_per_user,
+        max_queue_size=settings.max_queue_size,
+    )
     await repo.init_db()
 
     if settings.monitors_yaml_path and settings.mcp_owner_user_id:

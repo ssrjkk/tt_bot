@@ -45,6 +45,8 @@ class MonitorDTO:
     created_at: Optional[str] = None
     updated_at: Optional[str] = None
     deleted_at: Optional[str] = None
+    parent_id: Optional[int] = None
+    maintenance_until: Optional[str] = None
 
     def effective_workspace_id(self) -> int:
         return self.workspace_id if self.workspace_id is not None else self.user_id
@@ -60,6 +62,8 @@ class ExecutionLogDTO:
     status_code: Optional[int] = None
     ssl_days_left: Optional[int] = None
     executed_at: Optional[str] = None
+    suppressed: bool = False
+    root_monitor_id: Optional[int] = None
 
 
 @dataclass(frozen=True)

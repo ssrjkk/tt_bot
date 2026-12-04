@@ -20,7 +20,13 @@ from src.core.ssrf import redact_url
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+
+# Глубина цепи `parent_id`, которую движок ещё считает деревом, а не циклом.
+MAX_TREE_DEPTH = 12
+
+# Очередь записей конечна: писатель встал — и протечка памяти дороже одной строки лога.
+QUEUE_PUT_TIMEOUT_SEC = 5.0
 
 _ALLOWED_MONITOR_UPDATE_COLS = {
     "title",
@@ -39,11 +45,39 @@ _ALLOWED_MONITOR_UPDATE_COLS = {
     "is_public",
     "managed_by",
     "alert_threshold",
+    "parent_id",
+    "maintenance_until",
 }
+
+_MONITOR_MIGRATIONS = (
+    # parent_id сознательно без FOREIGN KEY: ALTER TABLE не умеет добавлять
+    # ограничения, а самосвязь проверяется в set_monitor_parent.
+    ("parent_id", "INTEGER"),
+    ("maintenance_until", "TEXT"),
+)
+
+_EXECUTION_LOG_MIGRATIONS = (
+    ("rolled_up", "INTEGER NOT NULL DEFAULT 0"),
+    ("suppressed", "INTEGER NOT NULL DEFAULT 0"),
+    ("root_monitor_id", "INTEGER"),
+)
 
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _parse_future_iso(value: Optional[str]) -> Optional[datetime]:
+    """Будущий момент из ISO-строки; мусор и просрочка возвращают None."""
+    if not value:
+        return None
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment if moment > datetime.now(timezone.utc) else None
 
 
 def _row_to_monitor(row: aiosqlite.Row) -> MonitorDTO:
@@ -72,6 +106,8 @@ def _row_to_monitor(row: aiosqlite.Row) -> MonitorDTO:
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         deleted_at=row["deleted_at"],
+        parent_id=row["parent_id"],
+        maintenance_until=row["maintenance_until"],
     )
 
 
@@ -119,16 +155,28 @@ def _compute_p95(values: List[float]) -> float:
     return round(ordered[idx], 2)
 
 
+class MonitorQuotaExceeded(RuntimeError):
+    pass
+
+
 class SQLiteRepository:
     """SQLite WAL repository with BEGIN IMMEDIATE and Single-Writer queue."""
 
-    def __init__(self, db_path: str, *, batch_interval_sec: float = 0.5) -> None:
+    def __init__(
+        self,
+        db_path: str,
+        *,
+        batch_interval_sec: float = 0.5,
+        max_tasks_per_user: int = 100,
+        max_queue_size: int = 1000,
+    ) -> None:
         self.db_path = db_path
         self.batch_interval_sec = batch_interval_sec
+        self.max_tasks_per_user = max(1, int(max_tasks_per_user))
         self._conn: Optional[aiosqlite.Connection] = None
         self._write_lock = asyncio.Lock()
         self._batch_queue: asyncio.Queue[Tuple[int, bool, ExecutionLogDTO]] = (
-            asyncio.Queue()
+            asyncio.Queue(maxsize=max(1, int(max_queue_size)))
         )
         self._writer_task: Optional[asyncio.Task[None]] = None
         self._stop_writer = asyncio.Event()
@@ -144,8 +192,8 @@ class SQLiteRepository:
         self._conn.row_factory = aiosqlite.Row
         await self._apply_pragmas()
         await self._create_tables()
+        await self._ensure_schema_columns()
         await self._migrate_v1_v2()
-        await self._ensure_execution_logs_columns()
         await self._create_indexes()
         await self._db().execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self._stop_writer.clear()
@@ -217,6 +265,8 @@ class SQLiteRepository:
                 consecutive_failures INTEGER NOT NULL DEFAULT 0,
                 alert_threshold INTEGER NOT NULL DEFAULT 2,
                 last_checked_at TEXT,
+                parent_id INTEGER,
+                maintenance_until TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 deleted_at TEXT
@@ -231,6 +281,8 @@ class SQLiteRepository:
                 details TEXT NOT NULL DEFAULT '',
                 status_code INTEGER,
                 ssl_days_left INTEGER,
+                suppressed INTEGER NOT NULL DEFAULT 0,
+                root_monitor_id INTEGER,
                 executed_at TEXT NOT NULL,
                 rolled_up INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY (monitor_id) REFERENCES monitors(id)
@@ -335,8 +387,8 @@ class SQLiteRepository:
                     target_endpoint, priority, status, check_interval_sec,
                     expected_status, expected_text, ssl_min_days, enabled,
                     consecutive_failures, alert_threshold, last_checked_at,
-                    created_at, updated_at
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    created_at, updated_at, parent_id, maintenance_until
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     d["id"],
@@ -357,6 +409,8 @@ class SQLiteRepository:
                     d.get("last_checked_at"),
                     d.get("created_at") or now,
                     d.get("updated_at") or now,
+                    d.get("parent_id") if "parent_id" in cols else None,
+                    d.get("maintenance_until") if "maintenance_until" in cols else None,
                 ),
             )
 
@@ -370,15 +424,19 @@ class SQLiteRepository:
                 "WHERE monitor_id IS NULL"
             )
 
-    async def _ensure_execution_logs_columns(self) -> None:
+    async def _ensure_schema_columns(self) -> None:
+        await self._ensure_columns("monitors", _MONITOR_MIGRATIONS)
+        await self._ensure_columns("execution_logs", _EXECUTION_LOG_MIGRATIONS)
+
+    async def _ensure_columns(
+        self, table: str, migrations: Tuple[Tuple[str, str], ...]
+    ) -> None:
         db = self._db()
-        cur = await db.execute("PRAGMA table_info(execution_logs)")
+        cur = await db.execute(f"PRAGMA table_info({table})")
         columns = {row[1] for row in await cur.fetchall()}
-        if "rolled_up" not in columns:
-            await db.execute(
-                "ALTER TABLE execution_logs "
-                "ADD COLUMN rolled_up INTEGER NOT NULL DEFAULT 0"
-            )
+        for name, ddl in migrations:
+            if name not in columns:
+                await db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
 
     async def _create_indexes(self) -> None:
         db = self._db()
@@ -387,6 +445,8 @@ class SQLiteRepository:
             "ON monitors(user_id, deleted_at)",
             "CREATE INDEX IF NOT EXISTS idx_mon_ws "
             "ON monitors(workspace_id, deleted_at)",
+            "CREATE INDEX IF NOT EXISTS idx_mon_parent "
+            "ON monitors(parent_id, deleted_at)",
             "CREATE INDEX IF NOT EXISTS idx_logs_mon_ts "
             "ON execution_logs(monitor_id, executed_at)",
             "CREATE INDEX IF NOT EXISTS idx_inc_ws_fp "
@@ -430,7 +490,14 @@ class SQLiteRepository:
         while not self._batch_queue.empty():
             batch.append(self._batch_queue.get_nowait())
         for item in batch:
-            self._batch_queue.put_nowait(item)
+            try:
+                self._batch_queue.put_nowait(item)
+            except asyncio.QueueFull:
+                logger.error(
+                    "Probe batch queue overflow: %d queued outcome(s) dropped",
+                    len(batch),
+                )
+                break
 
     async def flush_batch_queue(self) -> int:
         if self._conn is None:
@@ -467,8 +534,9 @@ class SQLiteRepository:
             """
             INSERT INTO execution_logs (
                 monitor_id, result_status, latency_ms, details,
-                status_code, ssl_days_left, executed_at
-            ) VALUES (?,?,?,?,?,?,?)
+                status_code, ssl_days_left, suppressed, root_monitor_id,
+                executed_at
+            ) VALUES (?,?,?,?,?,?,?,?,?)
             """,
             (
                 monitor_id,
@@ -477,6 +545,8 @@ class SQLiteRepository:
                 redact_url(log_dto.details),
                 log_dto.status_code,
                 log_dto.ssl_days_left,
+                int(log_dto.suppressed),
+                log_dto.root_monitor_id,
                 now,
             ),
         )
@@ -525,10 +595,19 @@ class SQLiteRepository:
     async def create_monitor(self, monitor: MonitorDTO) -> int:
         now = _now_iso()
         ws_id = monitor.effective_workspace_id()
+        if monitor.parent_id is not None:
+            await self.assert_parent_writable(monitor.parent_id, monitor.user_id)
         async with self._write_lock:
             db = self._db()
             await db.execute("BEGIN IMMEDIATE")
             try:
+                if await self.count_user_monitors(monitor.user_id) >= (
+                    self.max_tasks_per_user
+                ):
+                    raise MonitorQuotaExceeded(
+                        f"Достигнут лимит {self.max_tasks_per_user} "
+                        "мониторов на пользователя"
+                    )
                 cur = await db.execute(
                     """
                     INSERT INTO monitors (
@@ -537,8 +616,8 @@ class SQLiteRepository:
                         expected_status, expected_text, json_contract,
                         headers_encrypted, ssl_min_days, verify_ssl, enabled,
                         is_public, managed_by, alert_threshold,
-                        created_at, updated_at
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        parent_id, maintenance_until, created_at, updated_at
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     """,
                     (
                         ws_id,
@@ -559,6 +638,8 @@ class SQLiteRepository:
                         int(monitor.is_public),
                         monitor.managed_by,
                         monitor.alert_threshold,
+                        monitor.parent_id,
+                        monitor.maintenance_until,
                         now,
                         now,
                     ),
@@ -683,16 +764,214 @@ class SQLiteRepository:
                     "AND deleted_at IS NULL",
                     (now, now, monitor_id, user_id, user_id),
                 )
+                if cur.rowcount:
+                    # Ребёнок удалённого монитора становится корнем: висячий
+                    # parent_id спрятал бы ветку от /tree.
+                    await db.execute(
+                        "UPDATE monitors SET parent_id = NULL WHERE parent_id = ?",
+                        (monitor_id,),
+                    )
                 await db.execute("COMMIT")
                 return cur.rowcount > 0
             except Exception:
                 await db.execute("ROLLBACK")
                 raise
 
+    async def get_monitor_parent(self, monitor_id: int) -> Optional[MonitorDTO]:
+        cur = await self._db().execute(
+            "SELECT p.* FROM monitors p "
+            "JOIN monitors c ON c.parent_id = p.id "
+            "WHERE c.id = ? AND c.deleted_at IS NULL AND p.deleted_at IS NULL",
+            (monitor_id,),
+        )
+        row = await cur.fetchone()
+        return _row_to_monitor(row) if row else None
+
+    async def get_monitor_ancestors(self, monitor_id: int) -> List[MonitorDTO]:
+        """Предки вверх по parent_id. Замкнутая вручную цепь не зацикливает обход."""
+        chain: List[MonitorDTO] = []
+        seen = {monitor_id}
+        current = monitor_id
+        while len(chain) < MAX_TREE_DEPTH:
+            parent = await self.get_monitor_parent(current)
+            if parent is None or parent.id in seen:
+                break
+            current = int(parent.id)
+            seen.add(current)
+            chain.append(parent)
+        return chain
+
+    async def get_monitor_children(
+        self, monitor_id: int, user_id: int
+    ) -> List[MonitorDTO]:
+        cur = await self._db().execute(
+            "SELECT c.* FROM monitors c "
+            "JOIN monitors p ON p.id = c.parent_id "
+            "WHERE c.parent_id = ? AND c.deleted_at IS NULL "
+            "AND p.deleted_at IS NULL "
+            "AND (c.user_id = ? OR c.workspace_id = ?) "
+            "AND (p.user_id = ? OR p.workspace_id = ?) "
+            "ORDER BY c.priority DESC, c.id DESC",
+            (monitor_id, user_id, user_id, user_id, user_id),
+        )
+        return [_row_to_monitor(r) for r in await cur.fetchall()]
+
+    async def _subtree_cte(self, monitor_id: int, user_id: int) -> str:
+        # path — уже пройденные узлы: на цикле, проложенном прямой правкой БД,
+        # обход останавливается, а не разрастается до предела глубины.
+        return f"""
+            WITH RECURSIVE node(id, depth, path) AS (
+                SELECT id, 0, ',' || id || ',' FROM monitors
+                WHERE id = ? AND deleted_at IS NULL
+                  AND (user_id = ? OR workspace_id = ?)
+                UNION ALL
+                SELECT m.id, node.depth + 1, node.path || m.id || ',' FROM monitors m
+                JOIN node ON m.parent_id = node.id
+                WHERE m.deleted_at IS NULL
+                  AND (m.user_id = ? OR m.workspace_id = ?)
+                  AND node.depth < {MAX_TREE_DEPTH}
+                  AND INSTR(node.path, ',' || m.id || ',') = 0
+            )
+        """
+
+    async def get_monitor_subtree(
+        self, monitor_id: int, user_id: int
+    ) -> List[MonitorDTO]:
+        """Корень и потомки в BFS-порядке, в пределах одного пользователя."""
+        sql = (await self._subtree_cte(monitor_id, user_id)) + """
+            SELECT m.* FROM monitors m
+            JOIN node ON node.id = m.id
+            ORDER BY node.depth ASC, m.id ASC
+        """
+        cur = await self._db().execute(
+            sql, (monitor_id, user_id, user_id, user_id, user_id)
+        )
+        return [_row_to_monitor(r) for r in await cur.fetchall()]
+
+    async def _subtree_depth(self, monitor_id: int, user_id: int) -> int:
+        sql = (await self._subtree_cte(monitor_id, user_id)) + (
+            "SELECT MAX(depth) FROM node"
+        )
+        cur = await self._db().execute(
+            sql, (monitor_id, user_id, user_id, user_id, user_id)
+        )
+        row = await cur.fetchone()
+        return int(row[0]) if row and row[0] is not None else 0
+
+    async def assert_parent_writable(
+        self, parent_id: int, user_id: int
+    ) -> Optional[MonitorDTO]:
+        parent = await self.get_monitor_by_id(parent_id, user_id=user_id)
+        if parent is None:
+            raise ValueError(
+                "Родительский монитор не найден или принадлежит " "другому пользователю"
+            )
+        return parent
+
+    async def set_monitor_parent(
+        self, monitor_id: int, parent_id: Optional[int], user_id: int
+    ) -> bool:
+        # Валидация под тем же замком, что и запись: иначе две встречные
+        # ссылки A→B и B→A проходят проверки друг друга и замыкают цикл.
+        async with self._write_lock:
+            if parent_id is not None:
+                await self._validate_parent_link(monitor_id, parent_id, user_id)
+            now = _now_iso()
+            db = self._db()
+            await db.execute("BEGIN IMMEDIATE")
+            try:
+                cur = await db.execute(
+                    "UPDATE monitors SET parent_id = ?, updated_at = ? "
+                    "WHERE id = ? AND (user_id = ? OR workspace_id = ?) "
+                    "AND deleted_at IS NULL",
+                    (parent_id, now, monitor_id, user_id, user_id),
+                )
+                await db.execute("COMMIT")
+                return cur.rowcount > 0
+            except Exception:
+                await db.execute("ROLLBACK")
+                raise
+
+    async def _validate_parent_link(
+        self, monitor_id: int, parent_id: int, user_id: int
+    ) -> None:
+        if parent_id == monitor_id:
+            raise ValueError("Монитор не может быть сам себе родителем")
+        await self.assert_parent_writable(parent_id, user_id)
+        chain = await self.get_monitor_ancestors(parent_id)
+        if any(node.id == monitor_id for node in chain):
+            raise ValueError("Такая связь замкнула бы цикл в дереве мониторов")
+        height = await self._subtree_depth(monitor_id, user_id)
+        if len(chain) + 1 + height > MAX_TREE_DEPTH:
+            raise ValueError(f"Цепочка длиннее {MAX_TREE_DEPTH} мониторов")
+
+    async def set_maintenance_window(
+        self, monitor_id: int, user_id: int, until: Optional[str]
+    ) -> int:
+        subtree = await self.get_monitor_subtree(monitor_id, user_id)
+        if not subtree:
+            return 0
+        now = _now_iso()
+        async with self._write_lock:
+            db = self._db()
+            await db.execute("BEGIN IMMEDIATE")
+            try:
+                await db.execute(
+                    "UPDATE monitors SET maintenance_until = ?, updated_at = ? "
+                    "WHERE id = ? AND (user_id = ? OR workspace_id = ?) "
+                    "AND deleted_at IS NULL",
+                    (until, now, monitor_id, user_id, user_id),
+                )
+                await db.execute("COMMIT")
+            except Exception:
+                await db.execute("ROLLBACK")
+                raise
+        return len(subtree)
+
+    async def get_active_maintenance_until(
+        self, monitor_id: int, user_id: int
+    ) -> Optional[str]:
+        """Окно монитора или любого предка: потомок наследует простой родителя."""
+        node = await self.get_monitor_by_id(monitor_id, user_id=user_id)
+        if node is None:
+            return None
+        active = []
+        for item in [node, *await self.get_monitor_ancestors(monitor_id)]:
+            until = _parse_future_iso(item.maintenance_until)
+            if until is not None:
+                active.append(until)
+        return max(active).isoformat() if active else None
+
+    async def find_root_cause(self, monitor_id: int) -> Optional[MonitorDTO]:
+        """Верхний упавший предок: падение ребёнка — симптом, а не новый инцидент."""
+        blocked_by: Optional[MonitorDTO] = None
+        for ancestor in await self.get_monitor_ancestors(monitor_id):
+            if ancestor.enabled and ancestor.status == "failed":
+                blocked_by = ancestor
+        return blocked_by
+
+    async def count_user_monitors(self, user_id: int) -> int:
+        cur = await self._db().execute(
+            "SELECT COUNT(*) FROM monitors "
+            "WHERE (user_id = ? OR workspace_id = ?) AND deleted_at IS NULL",
+            (user_id, user_id),
+        )
+        row = await cur.fetchone()
+        return int(row[0]) if row else 0
+
     async def record_probe_outcome(
         self, monitor_id: int, ok: bool, log_dto: ExecutionLogDTO
     ) -> None:
-        await self._batch_queue.put((monitor_id, ok, log_dto))
+        try:
+            await asyncio.wait_for(
+                self._batch_queue.put((monitor_id, ok, log_dto)),
+                QUEUE_PUT_TIMEOUT_SEC,
+            )
+        except asyncio.TimeoutError:
+            logger.error(
+                "Probe outcome queue saturated; log row for monitor %s dropped",
+                monitor_id,
+            )
 
     async def get_monitor_logs(
         self, monitor_id: int, user_id: int, limit: int = 20
@@ -717,6 +996,8 @@ class SQLiteRepository:
                 status_code=r["status_code"],
                 ssl_days_left=r["ssl_days_left"],
                 executed_at=r["executed_at"],
+                suppressed=bool(r["suppressed"]),
+                root_monitor_id=r["root_monitor_id"],
             )
             for r in await cur.fetchall()
         ]
@@ -739,7 +1020,7 @@ class SQLiteRepository:
         since = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
         cur = await self._db().execute(
             """
-            SELECT e.result_status, e.latency_ms
+            SELECT e.result_status, e.latency_ms, e.suppressed
             FROM execution_logs e
             JOIN monitors m ON m.id = e.monitor_id
             WHERE (m.user_id = ? OR m.workspace_id = ?)
@@ -755,6 +1036,7 @@ class SQLiteRepository:
             round((ok_24h / total_24h) * 100.0, 2) if total_24h else 100.0
         )
         stats["p95_ms"] = _compute_p95([float(r["latency_ms"]) for r in rows])
+        stats["suppressed_24h"] = sum(1 for r in rows if r["suppressed"])
         return stats
 
     async def _find_open_by_fp(

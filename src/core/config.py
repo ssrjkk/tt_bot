@@ -10,6 +10,28 @@ def _parse_csv_tuple(value: str) -> tuple[str, ...]:
     return tuple(part.strip() for part in value.split(",") if part.strip())
 
 
+def _env_int(name: str, default: int, minimum: int) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer, got {raw!r}") from exc
+    return max(minimum, value)
+
+
+def _env_float(name: str, default: float, minimum: float) -> float:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a number, got {raw!r}") from exc
+    return max(minimum, value)
+
+
 def _env_ids(name: str) -> frozenset[int]:
     raw = os.getenv(name, "").strip()
     if not raw:
@@ -42,6 +64,8 @@ class Settings:
     log_retention_days: int = 7
     rollup_retention_days: int = 365
     throttle_rate_sec: float = 0.4
+    max_tasks_per_user: int = 100
+    max_queue_size: int = 1000
     log_format: str = "text"
     encryption_keys: str = ""
     mcp_api_token: str = ""
@@ -84,21 +108,23 @@ def load_settings(*, require_token: bool = True) -> Settings:
         db_path=os.getenv("DB_PATH", "data/tt_bot.db"),
         http_host=os.getenv("HTTP_HOST", "0.0.0.0").strip() or "0.0.0.0",
         http_port=_resolve_port(),
-        workers_count=max(1, int(os.getenv("WORKERS_COUNT", "3"))),
-        max_concurrent_probes=max(1, int(os.getenv("MAX_CONCURRENT_PROBES", "30"))),
-        probe_timeout_sec=max(1.0, float(os.getenv("PROBE_TIMEOUT_SEC", "10.0"))),
-        scheduler_tick_sec=max(5.0, float(os.getenv("SCHEDULER_TICK_SEC", "15.0"))),
+        workers_count=_env_int("WORKERS_COUNT", 3, 1),
+        max_concurrent_probes=_env_int("MAX_CONCURRENT_PROBES", 30, 1),
+        probe_timeout_sec=_env_float("PROBE_TIMEOUT_SEC", 10.0, 1.0),
+        scheduler_tick_sec=_env_float("SCHEDULER_TICK_SEC", 15.0, 5.0),
         allow_private_endpoints=allow_private,
         allowed_user_ids=allowed_user_ids,
         allow_all_users=allow_all_users,
         force_ipv4=_parse_bool(os.getenv("FORCE_IPV4", "false")),
-        log_retention_days=max(1, int(os.getenv("LOG_RETENTION_DAYS", "7"))),
-        rollup_retention_days=max(30, int(os.getenv("ROLLUP_RETENTION_DAYS", "365"))),
-        throttle_rate_sec=max(0.0, float(os.getenv("THROTTLE_RATE_SEC", "0.4"))),
+        log_retention_days=_env_int("LOG_RETENTION_DAYS", 7, 1),
+        rollup_retention_days=_env_int("ROLLUP_RETENTION_DAYS", 365, 30),
+        throttle_rate_sec=_env_float("THROTTLE_RATE_SEC", 0.4, 0.0),
+        max_tasks_per_user=_env_int("MAX_TASKS_PER_USER", 100, 1),
+        max_queue_size=_env_int("MAX_QUEUE_SIZE", 1000, 1),
         log_format=log_fmt,
         encryption_keys=os.getenv("ENCRYPTION_KEYS", "").strip(),
         mcp_api_token=os.getenv("MCP_API_TOKEN", "").strip(),
-        mcp_owner_user_id=max(0, int(os.getenv("MCP_OWNER_USER_ID", "0"))),
+        mcp_owner_user_id=_env_int("MCP_OWNER_USER_ID", 0, 0),
         mcp_allowed_origins=_parse_csv_tuple(os.getenv("MCP_ALLOWED_ORIGINS", "")),
         alertmanager_bearer_token=os.getenv("ALERTMANAGER_BEARER_TOKEN", "").strip(),
         github_webhook_secret=os.getenv("GITHUB_WEBHOOK_SECRET", "").strip(),
@@ -107,11 +133,7 @@ def load_settings(*, require_token: bool = True) -> Settings:
         ai_api_url=os.getenv("AI_API_URL", "").strip(),
         ai_api_key=os.getenv("AI_API_KEY", "").strip(),
         ai_model=os.getenv("AI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini",
-        escalation_interval_sec=max(
-            30, int(os.getenv("ESCALATION_INTERVAL_SEC", "900"))
-        ),
-        alert_batch_window_sec=max(
-            0.1, float(os.getenv("ALERT_BATCH_WINDOW_SEC", "2.0"))
-        ),
-        rate_limit_rpm=max(10, int(os.getenv("RATE_LIMIT_RPM", "120"))),
+        escalation_interval_sec=_env_int("ESCALATION_INTERVAL_SEC", 900, 30),
+        alert_batch_window_sec=_env_float("ALERT_BATCH_WINDOW_SEC", 2.0, 0.1),
+        rate_limit_rpm=_env_int("RATE_LIMIT_RPM", 120, 10),
     )
