@@ -19,7 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 STAMP = r"tt_bot v(\d+\.\d+)"
 
 SURFACES = {
-    "README.md": (STAMP, r"Ключевые возможности v(\d+\.\d+)\.\d+"),
+    "README.md": (STAMP, r"Key capabilities in v(\d+\.\d+)\.\d+"),
+    "README.ru.md": (STAMP, r"Возможности v(\d+\.\d+)\.\d+"),
     "ARCHITECTURE.md": (r"Architecture \(v(\d+\.\d+)",),
     "docs/DESIGN.md": (r"`tt_bot` v(\d+\.\d+)",),
     "docs/index.html": (
@@ -47,7 +48,8 @@ def _read(rel: str) -> str:
 def test_surface_list_is_pinned():
     """Поверхности и их паттерны — часть контракта, а не деталь реализации."""
     assert SURFACES == {
-        "README.md": (STAMP, r"Ключевые возможности v(\d+\.\d+)\.\d+"),
+        "README.md": (STAMP, r"Key capabilities in v(\d+\.\d+)\.\d+"),
+        "README.ru.md": (STAMP, r"Возможности v(\d+\.\d+)\.\d+"),
         "ARCHITECTURE.md": (r"Architecture \(v(\d+\.\d+)",),
         "docs/DESIGN.md": (r"`tt_bot` v(\d+\.\d+)",),
         "docs/index.html": (
