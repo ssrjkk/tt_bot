@@ -23,12 +23,67 @@ def test_load_settings_defaults_and_port(monkeypatch):
     monkeypatch.setenv("BOT_TOKEN", "123:ABC")
     monkeypatch.setenv("PORT", "9090")
     monkeypatch.setenv("ALLOW_PRIVATE_ENDPOINTS", "true")
+    monkeypatch.setenv("ALLOWED_USER_IDS", " 42, 7 ,42 ")
+    monkeypatch.delenv("ALLOW_ALL_USERS", raising=False)
     monkeypatch.setenv("LOG_FORMAT", "invalid")
     s = load_settings(require_token=True)
     assert s.bot_token == "123:ABC"
     assert s.http_port == 9090
     assert s.allow_private_endpoints is True
+    assert s.allowed_user_ids == frozenset({42, 7})
+    assert s.allow_all_users is False
     assert s.log_format == "text"
+
+
+def test_load_settings_denies_everyone_without_an_allowlist(monkeypatch):
+    monkeypatch.setenv("BOT_TOKEN", "123:ABC")
+    monkeypatch.delenv("ALLOWED_USER_IDS", raising=False)
+    monkeypatch.delenv("ALLOW_ALL_USERS", raising=False)
+    s = load_settings(require_token=True)
+    assert s.allowed_user_ids == frozenset()
+    assert s.allow_all_users is False
+
+
+def test_allow_all_users_parses_as_a_bool(monkeypatch):
+    monkeypatch.setenv("BOT_TOKEN", "123:ABC")
+    monkeypatch.delenv("ALLOW_PRIVATE_ENDPOINTS", raising=False)
+    for raw, expected in (("1", True), ("on", True), ("0", False), ("", False)):
+        monkeypatch.setenv("ALLOW_ALL_USERS", raw)
+        assert load_settings(require_token=True).allow_all_users is expected, raw
+
+
+def test_allowed_user_ids_reject_garbage(monkeypatch):
+    monkeypatch.setenv("BOT_TOKEN", "123:ABC")
+    monkeypatch.setenv("ALLOWED_USER_IDS", "42,nope")
+    with pytest.raises(ValueError, match="comma-separated integers"):
+        load_settings(require_token=True)
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"ALLOWED_USER_IDS": "", "ALLOW_ALL_USERS": ""},
+        {"ALLOWED_USER_IDS": "42", "ALLOW_ALL_USERS": "1"},
+    ],
+)
+def test_private_endpoints_refuse_an_open_bot(monkeypatch, env):
+    monkeypatch.setenv("BOT_TOKEN", "123:ABC")
+    monkeypatch.setenv("ALLOW_PRIVATE_ENDPOINTS", "true")
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    with pytest.raises(
+        RuntimeError,
+        match="requires a non-empty ALLOWED_USER_IDS and an unset ALLOW_ALL_USERS",
+    ):
+        load_settings(require_token=True)
+
+
+def test_private_endpoints_start_with_a_closed_allowlist(monkeypatch):
+    monkeypatch.setenv("BOT_TOKEN", "123:ABC")
+    monkeypatch.setenv("ALLOW_PRIVATE_ENDPOINTS", "true")
+    monkeypatch.setenv("ALLOWED_USER_IDS", "42")
+    monkeypatch.delenv("ALLOW_ALL_USERS", raising=False)
+    assert load_settings(require_token=True).allow_private_endpoints is True
 
 
 def test_load_settings_missing_token_raises(monkeypatch):

@@ -10,6 +10,16 @@ def _parse_csv_tuple(value: str) -> tuple[str, ...]:
     return tuple(part.strip() for part in value.split(",") if part.strip())
 
 
+def _env_ids(name: str) -> frozenset[int]:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return frozenset()
+    try:
+        return frozenset(int(part.strip()) for part in raw.split(",") if part.strip())
+    except ValueError as exc:
+        raise ValueError(f"{name} must be comma-separated integers") from exc
+
+
 def _resolve_port() -> int:
     raw = os.getenv("HTTP_PORT") or os.getenv("PORT") or "8080"
     return max(1, min(65535, int(raw)))
@@ -26,6 +36,8 @@ class Settings:
     probe_timeout_sec: float = 10.0
     scheduler_tick_sec: float = 15.0
     allow_private_endpoints: bool = False
+    allowed_user_ids: frozenset[int] = frozenset()
+    allow_all_users: bool = False
     force_ipv4: bool = False
     log_retention_days: int = 7
     rollup_retention_days: int = 365
@@ -58,6 +70,15 @@ def load_settings(*, require_token: bool = True) -> Settings:
     if log_fmt not in {"text", "json"}:
         log_fmt = "text"
 
+    allow_private = _parse_bool(os.getenv("ALLOW_PRIVATE_ENDPOINTS", "false"))
+    allowed_user_ids = _env_ids("ALLOWED_USER_IDS")
+    allow_all_users = _parse_bool(os.getenv("ALLOW_ALL_USERS", "false"))
+    if allow_private and (allow_all_users or not allowed_user_ids):
+        raise RuntimeError(
+            "ALLOW_PRIVATE_ENDPOINTS=true requires a non-empty ALLOWED_USER_IDS "
+            "and an unset ALLOW_ALL_USERS"
+        )
+
     return Settings(
         bot_token=token,
         db_path=os.getenv("DB_PATH", "data/tt_bot.db"),
@@ -67,9 +88,9 @@ def load_settings(*, require_token: bool = True) -> Settings:
         max_concurrent_probes=max(1, int(os.getenv("MAX_CONCURRENT_PROBES", "30"))),
         probe_timeout_sec=max(1.0, float(os.getenv("PROBE_TIMEOUT_SEC", "10.0"))),
         scheduler_tick_sec=max(5.0, float(os.getenv("SCHEDULER_TICK_SEC", "15.0"))),
-        allow_private_endpoints=_parse_bool(
-            os.getenv("ALLOW_PRIVATE_ENDPOINTS", "false")
-        ),
+        allow_private_endpoints=allow_private,
+        allowed_user_ids=allowed_user_ids,
+        allow_all_users=allow_all_users,
         force_ipv4=_parse_bool(os.getenv("FORCE_IPV4", "false")),
         log_retention_days=max(1, int(os.getenv("LOG_RETENTION_DAYS", "7"))),
         rollup_retention_days=max(30, int(os.getenv("ROLLUP_RETENTION_DAYS", "365"))),

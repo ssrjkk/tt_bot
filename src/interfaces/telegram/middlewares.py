@@ -1,8 +1,55 @@
+import logging
 import time
 from typing import Any, Awaitable, Callable, Dict
 
 from aiogram import BaseMiddleware
 from aiogram.types import CallbackQuery, Message, TelegramObject
+
+logger = logging.getLogger(__name__)
+
+
+class AllowlistMiddleware(BaseMiddleware):
+    """Fail-closed: пустой allowlist отклоняет все запросы, открытый режим — только
+    явный `allow_all_users` (событие без `from_user` тоже блокируется)."""
+
+    def __init__(
+        self,
+        allowed_user_ids: frozenset[int] = frozenset(),
+        allow_all_users: bool = False,
+    ) -> None:
+        super().__init__()
+        self.allowed_user_ids = allowed_user_ids
+        self.allow_all_users = allow_all_users
+        if allow_all_users:
+            ignored = (
+                f"; {len(self.allowed_user_ids)} ALLOWED_USER_IDS ignored"
+                if self.allowed_user_ids
+                else ""
+            )
+            logger.warning(
+                "Open mode: ALLOW_ALL_USERS is set, serving every user%s", ignored
+            )
+        elif not self.allowed_user_ids:
+            logger.warning(
+                "ALLOWED_USER_IDS is empty: refusing every request (fail-closed)"
+            )
+
+    async def __call__(
+        self,
+        handler: Callable[[TelegramObject, Dict[str, Any]], Awaitable[Any]],
+        event: TelegramObject,
+        data: Dict[str, Any],
+    ) -> Any:
+        if self.allow_all_users:
+            return await handler(event, data)
+        user = getattr(event, "from_user", None)
+        if user is not None and user.id in self.allowed_user_ids:
+            return await handler(event, data)
+        if isinstance(event, CallbackQuery):
+            await event.answer("Доступ запрещён", show_alert=True)
+        elif isinstance(event, Message):
+            await event.answer("Доступ запрещён")
+        return None
 
 
 class ThrottleMiddleware(BaseMiddleware):

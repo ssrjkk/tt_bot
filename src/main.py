@@ -13,7 +13,7 @@ from src.core.crypto import SecretBox
 from src.core.incident_engine import AlertStormBatcher, IncidentEngine
 from src.core.scheduler import MonitorScheduler
 from src.interfaces.mcp.server import MCPServer
-from src.interfaces.telegram.middlewares import ThrottleMiddleware
+from src.interfaces.telegram.middlewares import AllowlistMiddleware, ThrottleMiddleware
 from src.interfaces.telegram.routers import setup_routers
 from src.interfaces.web.server import WebControlPlane
 from src.probes.engine import ProbeEngine
@@ -130,6 +130,11 @@ async def run_app() -> None:
         mcp=mcp,
     )
 
+    allowlist = AllowlistMiddleware(
+        settings.allowed_user_ids, allow_all_users=settings.allow_all_users
+    )
+    dp.message.middleware(allowlist)
+    dp.callback_query.middleware(allowlist)
     throttle = ThrottleMiddleware(rate_limit_sec=settings.throttle_rate_sec)
     dp.message.middleware(throttle)
     dp.callback_query.middleware(throttle)
