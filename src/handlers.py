@@ -467,6 +467,7 @@ async def cmd_help(message: Message) -> None:
         "• /cancel — отменить текущее действие\n\n"
         "Форматы: <code>https://api.example.com/health</code> "
         "или <code>tcp://host:5432</code>. Для HTTPS проверяется срок SSL."
+        "\n\nСделано ssrjkk"
     )
     await message.answer(text, reply_markup=main_menu_kb(), parse_mode="HTML")
 
