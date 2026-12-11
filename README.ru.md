@@ -80,4 +80,6 @@ make audit
 
 - [Architecture](ARCHITECTURE.md)
 
+## Автор
+
 **Сделано [ssrjkk](https://github.com/ssrjkk).**
