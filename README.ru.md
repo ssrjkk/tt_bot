@@ -79,3 +79,7 @@ make audit
 ## Documentation
 
 - [Architecture](ARCHITECTURE.md)
+
+## Автор
+
+**Сделано [ssrjkk](https://github.com/ssrjkk).**

@@ -74,3 +74,7 @@ make audit
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Author
+
+**Made by [ssrjkk](https://github.com/ssrjkk).**
