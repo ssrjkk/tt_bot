@@ -135,6 +135,7 @@ async def test_commands_start_add_status_incidents_stats_export(
     assert "/impact" in msg.answer.call_args[0][0]
     assert "/recheck" in msg.answer.call_args[0][0]
     assert "/maintenance" in msg.answer.call_args[0][0]
+    assert msg.answer.call_args.args[0].endswith("\n\nСделано ssrjkk")
 
     await cmd_status(msg, db_repo)
     assert "нет мониторов" in msg.answer.call_args[0][0]
