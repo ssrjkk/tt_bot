@@ -857,3 +857,45 @@ async def test_reports_exclude_future_events_after_wall_clock_rollback(
         assert stats["avg_latency_ms"] == 20.0
         assert stats["p95_latency_ms"] == 30.0
     assert (await db_repo.get_analytics_summary(9201))["suppressed_24h"] == 0
+
+
+@pytest.mark.asyncio
+async def test_latency_reports_separate_invalid_observations_from_valid_zero(db_repo):
+    await db_repo.upsert_user(UserDTO(id=9202, username="fixture", full_name="Fixture"))
+    task_id = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=9202,
+            title="Synthetic report",
+            category="backend",
+            target_endpoint="https://example.invalid",
+        )
+    )
+    for latency in (0.0, 10.0, float("inf"), -1.0, "damaged"):
+        await db_repo.add_execution_log(
+            ExecutionLogDTO(
+                id=None,
+                task_id=task_id,
+                result_status="completed",
+                latency_ms=latency,
+                details="fixture",
+            )
+        )
+    for stats in (
+        await db_repo.get_task_stats(task_id, 9202),
+        await db_repo.get_analytics_summary(9202),
+    ):
+        assert stats["checks_24h"] == 5
+        assert stats["latency_samples_24h"] == 2
+        assert stats["uptime_24h_pct"] == 100.0
+        assert stats["avg_latency_ms"] == 5.0
+        assert stats["p95_latency_ms"] == 10.0
+
+
+@pytest.mark.parametrize(
+    "value", [None, True, "damaged", float("inf"), float("nan"), -1]
+)
+def test_invalid_latency_returns_no_measurement(value):
+    from src.models import report_latency
+
+    assert report_latency(value) is None

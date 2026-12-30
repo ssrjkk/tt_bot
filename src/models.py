@@ -1,5 +1,17 @@
+import math
 from dataclasses import dataclass
 from typing import Optional
+
+
+def report_latency(value: object) -> Optional[float]:
+    """A stored measurement is usable in reports only if finite and nonnegative."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) and number >= 0 else None
 
 
 @dataclass

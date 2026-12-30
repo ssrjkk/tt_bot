@@ -23,7 +23,7 @@ from src.keyboards import (
     task_actions_kb,
     tasks_list_kb,
 )
-from src.models import ExecutionLogDTO, TaskDTO, UserDTO
+from src.models import ExecutionLogDTO, TaskDTO, UserDTO, report_latency
 from src.probes import BOT_VERSION, normalize_endpoint
 from src.services import AsyncWorkerPool, ReportGeneratorService
 from src.states import CreateTaskSG
@@ -147,10 +147,15 @@ def _build_latency_sparkline(logs: List[ExecutionLogDTO]) -> str:
     if not logs:
         return "—"
     blocks = "▁▂▃▄▅▆▇█"
-    vals = [max(0.0, float(entry.latency_ms)) for entry in reversed(logs[:10])]
-    peak = max(vals) or 1.0
-    chars = [blocks[min(7, int((v / peak) * 7))] for v in vals]
+    vals = [report_latency(entry.latency_ms) for entry in reversed(logs[:10])]
+    peak = max((v for v in vals if v is not None), default=0.0) or 1.0
+    chars = ["?" if v is None else blocks[min(7, int((v / peak) * 7))] for v in vals]
     return "".join(chars)
+
+
+def _latency_text(value: object) -> str:
+    number = report_latency(value)
+    return "нет данных" if number is None else f"{number} мс"
 
 
 def _build_sla_meter(pct: float) -> str:
@@ -217,10 +222,14 @@ def _render_task_card(
         lines.append(f"· Тело: содержит <code>{html.escape(task.expected_text)}</code>")
     if task_stats and task_stats["checks_24h"] > 0:
         meter = _build_sla_meter(task_stats["uptime_24h_pct"])
+        checks = task_stats["checks_24h"]
+        samples = task_stats.get("latency_samples_24h", checks)
+        p95 = _latency_text(task_stats["p95_latency_ms"]) if samples else "нет данных"
+        partial = f" · измерений {samples}/{checks}" if samples != checks else ""
         lines.append(
             f"· SLA 24ч: <code>{meter}</code> "
             f"<b>{task_stats['uptime_24h_pct']}%</b> · "
-            f"P95 <code>{task_stats['p95_latency_ms']} мс</code>"
+            f"P95 <code>{p95}</code>{partial}"
         )
     _append_log_lines(lines, task, logs)
     ts = (task.last_checked_at or "—")[:19].replace("T", " ")
@@ -236,8 +245,13 @@ def _render_stats_text(stats: dict) -> str:
         if has_checks
         else "<b>нет данных</b>"
     )
-    avg = f"{stats['avg_latency_ms']} мс" if has_checks else "нет данных"
-    p95 = f"{stats['p95_latency_ms']} мс" if has_checks else "нет данных"
+    checks = stats["checks_24h"]
+    samples = stats.get("latency_samples_24h", checks)
+    avg = _latency_text(stats["avg_latency_ms"]) if samples else "нет данных"
+    p95 = _latency_text(stats["p95_latency_ms"]) if samples else "нет данных"
+    partial = (
+        f"· Измерений latency: <b>{samples}/{checks}</b>\n" if samples != checks else ""
+    )
     return (
         "<b>Аналитика и SLA (24 часа)</b>\n\n"
         f"· Всего мониторов: <b>{stats['total']}</b>\n"
@@ -249,6 +263,7 @@ def _render_stats_text(stats: dict) -> str:
         f"<b>{stats['suppressed_24h']}</b> · <code>/tree</code>\n"
         f"· Uptime (SLA 24ч): "
         f"{uptime}\n"
+        f"{partial}"
         f"· Средний latency: <code>{avg}</code>\n"
         f"· P95 latency: <code>{p95}</code>"
     )
@@ -271,7 +286,7 @@ def _render_incidents_text(incidents: List[dict]) -> str:
         ts = (item["executed_at"] or "")[:19].replace("T", " ")
         lines.append(
             f"✗ <b>#{item['task_id']} {html.escape(item['title'])}</b>\n"
-            f"   <code>{ts}</code> · {item['latency_ms']} мс · "
+            f"   <code>{ts}</code> · {_latency_text(item['latency_ms'])} · "
             f"{html.escape(str(item['details'])[:60])}" + _incident_reason_tag(item)
         )
     return "\n".join(lines)
@@ -1258,7 +1273,7 @@ async def cb_task_logs(call: CallbackQuery, repo: DatabaseRepository) -> None:
             icon = "✓" if entry.result_status == "completed" else "✗"
             ts = (entry.executed_at or "")[:19].replace("T", " ")
             lines.append(
-                f"{icon} <code>{ts}</code> · {entry.latency_ms} мс · "
+                f"{icon} <code>{ts}</code> · {_latency_text(entry.latency_ms)} · "
                 f"{html.escape(entry.details[:60])}"
             )
         body = "\n".join(lines)

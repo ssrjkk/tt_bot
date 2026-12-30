@@ -79,7 +79,7 @@ from src.keyboards import (
     task_actions_kb,
     tasks_list_kb,
 )
-from src.models import TaskDTO, UserDTO
+from src.models import ExecutionLogDTO, TaskDTO, UserDTO
 
 TELEGRAM_MAX_LEN = 4096
 
@@ -1007,3 +1007,51 @@ def test_empty_report_shows_no_measurements():
     measured = {**stats, "checks_24h": 1}
     assert "100.0%" in handlers_module._render_home_text(measured)
     assert "100.0%" in _render_stats_text(measured)
+
+
+def test_report_card_remains_readable_with_invalid_stored_latency():
+    stats = {
+        "total": 1,
+        "completed": 1,
+        "failed": 0,
+        "pending": 0,
+        "checks_24h": 2,
+        "suppressed_24h": 0,
+        "uptime_24h_pct": 100.0,
+        "latency_samples_24h": 1,
+        "avg_latency_ms": 0.0,
+        "p95_latency_ms": 0.0,
+    }
+    task = TaskDTO(
+        id=1,
+        user_id=1,
+        title="Fixture",
+        category="backend",
+        target_endpoint="https://example.invalid",
+    )
+    logs = [
+        ExecutionLogDTO(
+            id=2,
+            task_id=1,
+            result_status="completed",
+            latency_ms=float("inf"),
+            details="fixture",
+        ),
+        ExecutionLogDTO(
+            id=1,
+            task_id=1,
+            result_status="completed",
+            latency_ms=0.0,
+            details="fixture",
+        ),
+    ]
+    text = _render_task_card(task, logs, stats)
+    assert "P95 <code>0.0 мс</code>" in text
+    assert "измерений 1/2" in text
+    assert "▁?" in text
+    assert "inf" not in text
+    assert "Измерений latency: <b>1/2</b>" in _render_stats_text(stats)
+
+    unknown = {**stats, "latency_samples_24h": 0}
+    assert "P95 <code>нет данных</code>" in _render_task_card(task, logs[:1], unknown)
+    assert _render_stats_text(unknown).count("нет данных") == 2

@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional
 
 import aiosqlite
 
-from src.models import ExecutionLogDTO, TaskDTO, UserDTO
+from src.models import ExecutionLogDTO, TaskDTO, UserDTO, report_latency
 
 TASK_MIGRATIONS = (
     ("check_interval_sec", "INTEGER NOT NULL DEFAULT 0"),
@@ -61,6 +61,23 @@ def _compute_p95(values: List[float]) -> float:
     ordered = sorted(values)
     rank = (95 * len(ordered) + 99) // 100
     return round(ordered[rank - 1], 2)
+
+
+def _latency_metrics(rows: List[aiosqlite.Row]) -> Dict[str, Any]:
+    values = [
+        value
+        for row in rows
+        if (value := report_latency(row["latency_ms"])) is not None
+    ]
+    peak = max(values, default=0.0)
+    # Normalize before summing so even large finite observations cannot
+    # overflow the average. Missing observations don't become artificial zeroes.
+    avg = peak * (sum(value / peak for value in values) / len(values)) if peak else 0.0
+    return {
+        "latency_samples_24h": len(values),
+        "avg_latency_ms": round(avg, 2),
+        "p95_latency_ms": _compute_p95(values),
+    }
 
 
 def _serialized_write(method):
@@ -898,16 +915,13 @@ class DatabaseRepository:
             return {
                 "checks_24h": 0,
                 "uptime_24h_pct": 100.0,
-                "avg_latency_ms": 0.0,
-                "p95_latency_ms": 0.0,
+                **_latency_metrics([]),
             }
-        lats = [float(r["latency_ms"]) for r in rows]
         ok_cnt = sum(1 for r in rows if r["result_status"] == "completed")
         return {
             "checks_24h": total,
             "uptime_24h_pct": round((ok_cnt / total) * 100.0, 2),
-            "avg_latency_ms": round(sum(lats) / total, 2),
-            "p95_latency_ms": _compute_p95(lats),
+            **_latency_metrics(rows),
         }
 
     @_consistent_read
@@ -955,17 +969,14 @@ class DatabaseRepository:
         total_24h = len(recent_logs)
         if not total_24h:
             return {
-                "avg_latency_ms": 0.0,
-                "p95_latency_ms": 0.0,
+                **_latency_metrics([]),
                 "uptime_24h_pct": 100.0,
                 "checks_24h": 0,
                 "suppressed_24h": 0,
             }
-        latencies = [float(r["latency_ms"]) for r in recent_logs]
         ok_24h = sum(1 for r in recent_logs if r["result_status"] == "completed")
         return {
-            "avg_latency_ms": round(sum(latencies) / total_24h, 2),
-            "p95_latency_ms": _compute_p95(latencies),
+            **_latency_metrics(recent_logs),
             "uptime_24h_pct": round((ok_24h / total_24h) * 100.0, 2),
             "checks_24h": total_24h,
             "suppressed_24h": sum(1 for r in recent_logs if r["suppressed"]),
