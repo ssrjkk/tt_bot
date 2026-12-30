@@ -711,6 +711,78 @@ async def test_worker_pool_stop_drain_timeout(db_repo):
 
 
 @pytest.mark.asyncio
+async def test_timed_out_stop_releases_active_and_queued_checks(db_repo):
+    started = asyncio.Event()
+
+    async def slow_probe(_ep):
+        started.set()
+        await asyncio.Event().wait()
+
+    await db_repo.upsert_user(UserDTO(id=2031, username="stop", full_name="Stop"))
+    ids = [
+        await db_repo.create_task(
+            TaskDTO(
+                id=None,
+                user_id=2031,
+                title=title,
+                category="backend",
+                target_endpoint="https://fixture.invalid",
+                check_interval_sec=60,
+            )
+        )
+        for title in ("Active", "Queued")
+    ]
+    pool = AsyncWorkerPool(repo=db_repo, workers_count=1, probe_func=slow_probe)
+    await pool.start()
+    await pool.enqueue_task(ids[0])
+    await asyncio.wait_for(started.wait(), timeout=2)
+    await pool.enqueue_task(ids[1])
+    await pool.stop(drain_timeout=0.01)
+
+    assert pool.queue.empty()
+    await asyncio.wait_for(pool.queue.join(), timeout=1)
+    assert not pool._in_flight
+    assert not pool._runs
+    assert {t.id for t in await db_repo.get_due_tasks()} >= set(ids)
+
+
+@pytest.mark.asyncio
+async def test_root_lookup_failure_restores_status_and_allows_retry(
+    db_repo, monkeypatch
+):
+    async def ok_probe(_ep):
+        return ProbeResult(ok=True, details="mock")
+
+    await db_repo.upsert_user(UserDTO(id=2032, username="root", full_name="Root"))
+    tid = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2032,
+            title="Root lookup",
+            category="backend",
+            target_endpoint="https://fixture.invalid",
+            check_interval_sec=60,
+        )
+    )
+    original = db_repo.find_root_cause
+
+    async def broken_read(_task_id):
+        raise sqlite3.OperationalError("temporary read error")
+
+    monkeypatch.setattr(db_repo, "find_root_cause", broken_read)
+    pool = AsyncWorkerPool(repo=db_repo, probe_func=ok_probe)
+    assert await pool.execute_task_immediately(tid) is None
+    task = await db_repo.get_task_by_id(tid)
+    assert task.status == "pending"
+    assert task.last_checked_at is None
+    assert tid in [t.id for t in await db_repo.get_due_tasks()]
+
+    monkeypatch.setattr(db_repo, "find_root_cause", original)
+    assert await pool.execute_task_immediately(tid) is not None
+    assert (await db_repo.get_task_by_id(tid)).status == "completed"
+
+
+@pytest.mark.asyncio
 async def test_alert_threshold_and_recovery_notifications(db_repo):
     state = {"should_fail": True}
     events = []
