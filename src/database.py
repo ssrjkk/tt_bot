@@ -55,11 +55,12 @@ def _row_to_log(row: aiosqlite.Row) -> ExecutionLogDTO:
 
 
 def _compute_p95(values: List[float]) -> float:
+    """Nearest-rank P95: at least 95 percent of observations are at or below it."""
     if not values:
         return 0.0
     ordered = sorted(values)
-    idx = min(len(ordered) - 1, int(0.95 * (len(ordered) - 1)))
-    return round(ordered[idx], 2)
+    rank = (95 * len(ordered) + 99) // 100
+    return round(ordered[rank - 1], 2)
 
 
 def _serialized_write(method):

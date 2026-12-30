@@ -227,7 +227,7 @@ async def test_pagination_analytics_due_and_prune(db_repo):
 
     summary = await db_repo.get_analytics_summary(1005)
     assert summary["uptime_24h_pct"] == 80.0
-    assert summary["p95_latency_ms"] >= 100.0
+    assert summary["p95_latency_ms"] == 200.0
 
     very_old = (datetime.now(timezone.utc) - timedelta(days=45)).isoformat()
     await db_repo.add_execution_log(
@@ -787,3 +787,20 @@ async def test_suppression_is_persisted_and_surfaced(db_repo):
     assert plain.suppressed is False
     assert plain.root_task_id is None
     assert (await db_repo.get_analytics_summary(4107))["suppressed_24h"] == 1
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ([], 0.0),
+        ([5.0], 5.0),
+        ([90.0, 10.0], 90.0),
+        (list(range(1, 21)), 19.0),
+        (list(range(20, 0, -1)), 19.0),
+        (list(range(1, 101)), 95.0),
+    ],
+)
+def test_p95_nearest_rank_does_not_hide_slow_observation(values, expected):
+    from src.database import _compute_p95
+
+    assert _compute_p95(values) == expected
