@@ -160,11 +160,12 @@ def _build_sla_meter(pct: float) -> str:
 
 def _render_home_text(stats: Dict[str, Any], name: Optional[str] = None) -> str:
     greet = f"Привет, <b>{html.escape(name)}</b>!\n\n" if name else ""
+    sla = f"{stats['uptime_24h_pct']}%" if stats["checks_24h"] else "нет данных"
     summary = (
         f"<code>Мониторов: {stats['total']} · "
         f"UP: {stats['completed']} · "
         f"DOWN: {stats['failed']} · "
-        f"SLA 24ч: {stats['uptime_24h_pct']}%</code>"
+        f"SLA 24ч: {sla}</code>"
     )
     return (
         f"{greet}"
@@ -228,6 +229,15 @@ def _render_task_card(
 
 
 def _render_stats_text(stats: dict) -> str:
+    has_checks = stats["checks_24h"] > 0
+    uptime = (
+        f"<code>{_build_sla_meter(stats['uptime_24h_pct'])}</code> "
+        f"<b>{stats['uptime_24h_pct']}%</b>"
+        if has_checks
+        else "<b>нет данных</b>"
+    )
+    avg = f"{stats['avg_latency_ms']} мс" if has_checks else "нет данных"
+    p95 = f"{stats['p95_latency_ms']} мс" if has_checks else "нет данных"
     return (
         "<b>Аналитика и SLA (24 часа)</b>\n\n"
         f"· Всего мониторов: <b>{stats['total']}</b>\n"
@@ -238,10 +248,9 @@ def _render_stats_text(stats: dict) -> str:
         f"· Алертов подавлено (24ч): "
         f"<b>{stats['suppressed_24h']}</b> · <code>/tree</code>\n"
         f"· Uptime (SLA 24ч): "
-        f"<code>{_build_sla_meter(stats['uptime_24h_pct'])}</code> "
-        f"<b>{stats['uptime_24h_pct']}%</b>\n"
-        f"· Средний latency: <code>{stats['avg_latency_ms']} мс</code>\n"
-        f"· P95 latency: <code>{stats['p95_latency_ms']} мс</code>"
+        f"{uptime}\n"
+        f"· Средний latency: <code>{avg}</code>\n"
+        f"· P95 latency: <code>{p95}</code>"
     )
 
 

@@ -984,3 +984,26 @@ def test_parse_link_args_shapes():
     assert _parse_link_args("/link a 5") == (None, None, False)
     assert _parse_link_args("/link 5 шесть") == (None, None, False)
     assert _parse_link_args(None) == (None, None, False)
+
+
+def test_empty_report_shows_no_measurements():
+    stats = {
+        "total": 0,
+        "completed": 0,
+        "failed": 0,
+        "pending": 0,
+        "checks_24h": 0,
+        "suppressed_24h": 0,
+        "uptime_24h_pct": 100.0,
+        "avg_latency_ms": 0.0,
+        "p95_latency_ms": 0.0,
+    }
+    home = handlers_module._render_home_text(stats)
+    report = _render_stats_text(stats)
+    assert "SLA 24ч: нет данных" in home
+    assert "100.0%" not in report
+    assert "0.0 мс" not in report
+    assert report.count("нет данных") == 3
+    measured = {**stats, "checks_24h": 1}
+    assert "100.0%" in handlers_module._render_home_text(measured)
+    assert "100.0%" in _render_stats_text(measured)
