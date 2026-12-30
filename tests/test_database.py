@@ -148,6 +148,42 @@ async def test_pagination_analytics_due_and_prune(db_repo):
 
 
 @pytest.mark.asyncio
+async def test_due_tasks_handles_legacy_damaged_and_future_timestamps(db_repo):
+    await db_repo.upsert_user(UserDTO(id=1041, username="clock", full_name="Clock"))
+    now = datetime.now(timezone.utc)
+    stamps = {
+        "never": None,
+        "malformed": "not-a-date",
+        "legacy_old": (now - timedelta(minutes=5)).replace(tzinfo=None).isoformat(),
+        "legacy_recent": (now - timedelta(seconds=5)).replace(tzinfo=None).isoformat(),
+        "future": (now + timedelta(days=1)).isoformat(),
+        "recent": (now - timedelta(seconds=5)).isoformat(),
+        "offset_old": (now - timedelta(minutes=5))
+        .astimezone(timezone(timedelta(hours=3)))
+        .isoformat(),
+    }
+    for name, timestamp in stamps.items():
+        await db_repo.create_task(
+            TaskDTO(
+                id=None,
+                user_id=1041,
+                title=name,
+                category="backend",
+                target_endpoint="https://fixture.invalid",
+                check_interval_sec=60,
+                last_checked_at=timestamp,
+            )
+        )
+    assert {task.title for task in await db_repo.get_due_tasks()} == {
+        "never",
+        "malformed",
+        "legacy_old",
+        "future",
+        "offset_old",
+    }
+
+
+@pytest.mark.asyncio
 async def test_record_check_result_on_missing_task_returns_none(db_repo):
     await db_repo.upsert_user(UserDTO(id=1006, username="u6", full_name="User 6"))
     tid = await db_repo.create_task(

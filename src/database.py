@@ -829,8 +829,21 @@ class DatabaseRepository:
             if not task.last_checked_at:
                 due.append(task)
                 continue
-            last_dt = datetime.fromisoformat(task.last_checked_at)
-            if (now - last_dt).total_seconds() >= task.check_interval_sec:
+            try:
+                last_dt = datetime.fromisoformat(task.last_checked_at)
+            except (TypeError, ValueError, OverflowError):
+                # A corrupt legacy timestamp must not abort scheduling for
+                # every monitor. A fresh check will replace it.
+                due.append(task)
+                continue
+            if last_dt.tzinfo is None:
+                # Historical SQLite timestamps were stored in UTC without
+                # an offset; current writes always include the UTC offset.
+                last_dt = last_dt.replace(tzinfo=timezone.utc)
+            age = (now - last_dt).total_seconds()
+            if age < 0 or age >= task.check_interval_sec:
+                # A wall-clock correction can make the previous check look
+                # like a future event. Don't suspend the monitor until then.
                 due.append(task)
         return due
 
