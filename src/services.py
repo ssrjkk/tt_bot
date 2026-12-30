@@ -213,20 +213,6 @@ class AsyncWorkerPool:
             suppressed = bool(
                 root and (was_incident or threshold_reached or pending_alert)
             )
-        except asyncio.CancelledError:
-            # A stopped check never recorded a result; it must remain eligible
-            # for the next scheduler cycle rather than stay marked running.
-            with suppress(Exception):
-                await self.repo.update_task_status(task_id, task.status)
-            raise
-        except Exception:
-            # Transient dependency lookup failures are not monitor failures.
-            # Restore the original state and allow the scheduler to retry.
-            logger.exception("Could not prepare check result for task #%s", task_id)
-            with suppress(Exception):
-                await self.repo.update_task_status(task_id, task.status)
-            return None
-        try:
             log_dto = await self.repo.record_check_result(
                 task_id=task_id,
                 result_status=final_status,
@@ -241,10 +227,17 @@ class AsyncWorkerPool:
                 pending_alert=pending_alert,
                 cascade_pending=cascade_pending,
             )
-        except Exception:
-            logger.exception("Не удалось сохранить результат проверки #%s", task_id)
+        except asyncio.CancelledError:
+            # The repository rolls back interrupted saves. If the commit
+            # already succeeded, keep its status and log; otherwise restore
+            # the abandoned running check for the scheduler.
             with suppress(Exception):
-                await self.repo.update_task_status(task_id, task.status)
+                await self.repo.restore_running_task_status(task_id, task.status)
+            raise
+        except Exception:
+            logger.exception("Could not save check result for task #%s", task_id)
+            with suppress(Exception):
+                await self.repo.restore_running_task_status(task_id, task.status)
             return None
 
         if log_dto is None:

@@ -330,6 +330,20 @@ class DatabaseRepository:
         return cursor.rowcount > 0
 
     @_serialized_write
+    async def restore_running_task_status(
+        self, task_id: int, previous_status: str
+    ) -> bool:
+        """Restore an abandoned check without overwriting a committed result."""
+        now = datetime.now(timezone.utc).isoformat()
+        cursor = await self._db.execute(
+            "UPDATE tasks SET status = ?, updated_at = ? "
+            "WHERE id = ? AND status = 'running'",
+            (previous_status, now, task_id),
+        )
+        await self._db.commit()
+        return cursor.rowcount > 0
+
+    @_serialized_write
     async def update_task_priority(
         self, task_id: int, new_priority: int, user_id: Optional[int] = None
     ) -> bool:
@@ -665,15 +679,15 @@ class DatabaseRepository:
             params.append(int(cascade_pending))
         state_sql = ", " + ", ".join(state_sets) if state_sets else ""
         params.append(task_id)
-        cursor = await self._db.execute(
-            "UPDATE tasks SET status = ?, consecutive_failures = ?, "
-            "last_checked_at = ?, updated_at = ?" + state_sql + " WHERE id = ?",
-            tuple(params),
-        )
-        if cursor.rowcount == 0:
-            await self._db.rollback()
-            return None
         try:
+            cursor = await self._db.execute(
+                "UPDATE tasks SET status = ?, consecutive_failures = ?, "
+                "last_checked_at = ?, updated_at = ?" + state_sql + " WHERE id = ?",
+                tuple(params),
+            )
+            if cursor.rowcount == 0:
+                await self._db.rollback()
+                return None
             insert = await self._db.execute(
                 """
                 INSERT INTO execution_logs (
@@ -694,10 +708,10 @@ class DatabaseRepository:
                     now,
                 ),
             )
-        except Exception:
+            await self._db.commit()
+        except BaseException:
             await self._db.rollback()
             raise
-        await self._db.commit()
         return ExecutionLogDTO(
             id=insert.lastrowid,
             task_id=task_id,
