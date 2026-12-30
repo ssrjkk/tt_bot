@@ -161,6 +161,11 @@ class AsyncWorkerPool:
     async def execute_task_immediately(
         self, task_id: int, user_id: Optional[int] = None
     ) -> Optional[ExecutionLogDTO]:
+        # Coalescing must not bypass the caller's task ownership check.
+        if user_id is not None and not await self.repo.get_task_by_id(
+            task_id, user_id=user_id
+        ):
+            raise ValueError(f"Задача #{task_id} не найдена в БД")
         running = self._runs.get(task_id)
         if running is not None:
             return await asyncio.shield(running)

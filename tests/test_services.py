@@ -593,6 +593,40 @@ async def test_concurrent_direct_execution_coalesces(db_repo):
 
 
 @pytest.mark.asyncio
+async def test_inflight_result_stays_scoped_to_task_owner(db_repo):
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def synthetic_probe(_endpoint):
+        started.set()
+        await release.wait()
+        return ProbeResult(ok=True, details="synthetic")
+
+    await db_repo.upsert_user(UserDTO(id=2021, username="owner", full_name="Owner"))
+    await db_repo.upsert_user(UserDTO(id=2022, username="other", full_name="Other"))
+    task_id = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2021,
+            title="Fixture",
+            category="backend",
+            target_endpoint="https://fixture.invalid",
+        )
+    )
+    pool = AsyncWorkerPool(repo=db_repo, probe_func=synthetic_probe)
+    first = asyncio.create_task(pool.execute_task_immediately(task_id, user_id=2021))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        with pytest.raises(ValueError, match="не найдена"):
+            await asyncio.wait_for(
+                pool.execute_task_immediately(task_id, user_id=2022), timeout=2
+            )
+    finally:
+        release.set()
+        await first
+
+
+@pytest.mark.asyncio
 async def test_worker_pool_queue_is_bounded_without_inflight_leak(db_repo):
     await db_repo.upsert_user(UserDTO(id=2019, username="full", full_name="Full"))
     first = await db_repo.create_task(
