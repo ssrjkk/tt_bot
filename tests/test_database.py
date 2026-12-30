@@ -899,3 +899,62 @@ def test_invalid_latency_returns_no_measurement(value):
     from src.models import report_latency
 
     assert report_latency(value) is None
+
+
+@pytest.mark.asyncio
+async def test_offset_logs_use_instants_in_rolling_reports_and_retention(
+    db_repo, monkeypatch
+):
+    from src import database as database_module
+
+    now = datetime(2026, 1, 1, 12, 0, 0, 123456, tzinfo=timezone.utc)
+    since = now - timedelta(days=1)
+    tick = timedelta(microseconds=1)
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz is not None else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(database_module, "datetime", FrozenDatetime)
+    await db_repo.upsert_user(UserDTO(id=9210, username="fixture", full_name="Fixture"))
+    task = TaskDTO(None, 9210, "Report", "local", "https://example.invalid")
+    tid = await db_repo.create_task(task)
+    stamps = (
+        ("expired", since - tick, 5, 666),
+        ("lower", since, -6, 10),
+        ("upper", now, 5, 30),
+        ("future", now + tick, -6, 444),
+    )
+    for label, instant, hours, latency in stamps:
+        recorded = instant.astimezone(timezone(timedelta(hours=hours))).isoformat()
+        await db_repo.add_execution_log(
+            ExecutionLogDTO(
+                None, tid, "completed", latency, label, executed_at=recorded
+            )
+        )
+    # Legacy naive SQLite timestamps use UTC; damaged dates are not evidence
+    # of either an observation inside the report or an expired record.
+    for label, stamp in (
+        ("naive", now.replace(tzinfo=None).isoformat(" ")),
+        ("invalid", "not a date"),
+    ):
+        await db_repo.add_execution_log(
+            ExecutionLogDTO(None, tid, "completed", 20, label, executed_at=stamp)
+        )
+    for report in (
+        await db_repo.get_task_stats(tid, 9210),
+        await db_repo.get_analytics_summary(9210),
+    ):
+        assert report["checks_24h"] == 3
+        assert report["avg_latency_ms"] == 20.0
+        assert report["p95_latency_ms"] == 30.0
+
+    assert await db_repo.prune_old_logs(retention_days=1) == 1
+    assert {log.details for log in await db_repo.get_task_logs(tid)} == {
+        "lower",
+        "upper",
+        "future",
+        "naive",
+        "invalid",
+    }

@@ -54,6 +54,29 @@ def _row_to_log(row: aiosqlite.Row) -> ExecutionLogDTO:
     return ExecutionLogDTO(**data)
 
 
+def _utc_log_stamp(value: object) -> Optional[str]:
+    """Sort persisted ISO calendar timestamps by instant; legacy naive means UTC."""
+    if not isinstance(value, str) or value[4:5] != "-" or value[7:8] != "-":
+        return None
+    try:
+        stamp = datetime.fromisoformat(value)
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return stamp.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    except (ValueError, OverflowError):
+        return None
+
+
+# Keep the task/date index usable: a UTC offset can only move an ISO date
+# by one calendar day. Compare exact instants (including microseconds) only
+# for candidates. Invalid dates are neither measurements nor proof of expiry.
+_LOG_WINDOW = """
+    l.executed_at >= date(:since, '-1 day')
+    AND l.executed_at < date(:through, '+2 days')
+    AND utc_log_stamp(l.executed_at) BETWEEN :since AND :through
+"""
+
+
 def _compute_p95(values: List[float]) -> float:
     """Nearest-rank P95: at least 95 percent of observations are at or below it."""
     if not values:
@@ -123,6 +146,9 @@ class DatabaseRepository:
 
         self._db = await aiosqlite.connect(self.db_path)
         self._db.row_factory = aiosqlite.Row
+        await self._db.create_function(
+            "utc_log_stamp", 1, _utc_log_stamp, deterministic=True
+        )
         await self._apply_pragmas()
         await self._create_tables()
         await self._migrate_schema()
@@ -888,10 +914,12 @@ class DatabaseRepository:
     async def prune_old_logs(self, retention_days: int = 30) -> int:
         cutoff = (
             datetime.now(timezone.utc) - timedelta(days=retention_days)
-        ).isoformat()
+        ).isoformat(timespec="microseconds")
         cursor = await self._db.execute(
-            "DELETE FROM execution_logs WHERE executed_at < ?",
-            (cutoff,),
+            """DELETE FROM execution_logs
+               WHERE executed_at < date(:cutoff, '+2 days')
+                 AND utc_log_stamp(executed_at) < :cutoff""",
+            {"cutoff": cutoff},
         )
         await self._db.commit()
         return cursor.rowcount
@@ -899,15 +927,20 @@ class DatabaseRepository:
     @_consistent_read
     async def get_task_stats(self, task_id: int, user_id: int) -> Dict[str, Any]:
         through = datetime.now(timezone.utc)
-        since_24h = (through - timedelta(hours=24)).isoformat()
+        since_24h = (through - timedelta(hours=24)).isoformat(timespec="microseconds")
         cursor = await self._db.execute(
-            """
+            f"""
             SELECT l.result_status, l.latency_ms
             FROM execution_logs l
             JOIN tasks t ON l.task_id = t.id
-            WHERE l.task_id = ? AND t.user_id = ? AND l.executed_at BETWEEN ? AND ?
+            WHERE l.task_id = :task AND t.user_id = :user AND {_LOG_WINDOW}
             """,
-            (task_id, user_id, since_24h, through.isoformat()),
+            {
+                "task": task_id,
+                "user": user_id,
+                "since": since_24h,
+                "through": through.isoformat(timespec="microseconds"),
+            },
         )
         rows = await cursor.fetchall()
         total = len(rows)
@@ -955,15 +988,19 @@ class DatabaseRepository:
 
     async def _get_recent_log_metrics(self, user_id: int) -> Dict[str, Any]:
         through = datetime.now(timezone.utc)
-        since_24h = (through - timedelta(hours=24)).isoformat()
+        since_24h = (through - timedelta(hours=24)).isoformat(timespec="microseconds")
         cursor_logs = await self._db.execute(
-            """
+            f"""
             SELECT l.result_status, l.latency_ms, l.suppressed
             FROM execution_logs l
             JOIN tasks t ON l.task_id = t.id
-            WHERE t.user_id = ? AND l.executed_at BETWEEN ? AND ?
+            WHERE t.user_id = :user AND {_LOG_WINDOW}
             """,
-            (user_id, since_24h, through.isoformat()),
+            {
+                "user": user_id,
+                "since": since_24h,
+                "through": through.isoformat(timespec="microseconds"),
+            },
         )
         recent_logs = await cursor_logs.fetchall()
         total_24h = len(recent_logs)
