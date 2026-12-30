@@ -66,6 +66,25 @@ def _serialized_write(method):
     @wraps(method)
     async def locked(self, *args, **kwargs):
         async with self._write_lock:
+            try:
+                return await method(self, *args, **kwargs)
+            except BaseException:
+                # A cancelled await does not undo an SQLite statement already
+                # executed on the connection. Roll back before another writer
+                # gets the shared connection and could commit it by accident.
+                if self._db is not None:
+                    await self._db.rollback()
+                raise
+
+    return locked
+
+
+def _consistent_read(method):
+    @wraps(method)
+    async def locked(self, *args, **kwargs):
+        # SQLite reads on this shared connection otherwise see uncommitted
+        # writes from other coroutines, including half of a check result.
+        async with self._write_lock:
             return await method(self, *args, **kwargs)
 
     return locked
@@ -859,6 +878,7 @@ class DatabaseRepository:
         await self._db.commit()
         return cursor.rowcount
 
+    @_consistent_read
     async def get_task_stats(self, task_id: int, user_id: int) -> Dict[str, Any]:
         since_24h = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
         cursor = await self._db.execute(
@@ -888,6 +908,7 @@ class DatabaseRepository:
             "p95_latency_ms": _compute_p95(lats),
         }
 
+    @_consistent_read
     async def get_analytics_summary(self, user_id: int) -> Dict[str, Any]:
         cursor = await self._db.execute(
             """

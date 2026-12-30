@@ -49,6 +49,102 @@ async def test_user_upsert_and_task_crud(db_repo):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("after_commit", [False, True])
+async def test_cancelled_generic_write_does_not_leak_into_next_commit(
+    db_repo, monkeypatch, after_commit
+):
+    await db_repo.upsert_user(UserDTO(id=9101, username="fixture", full_name="Fixture"))
+    entered = asyncio.Event()
+    original_commit = db_repo._db.commit
+
+    async def delayed_commit():
+        if after_commit:
+            await original_commit()
+        entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(db_repo._db, "commit", delayed_commit)
+    pending = asyncio.create_task(
+        db_repo.create_task(
+            TaskDTO(
+                id=None,
+                user_id=9101,
+                title="Local cancellation fixture",
+                category="backend",
+                target_endpoint="https://fixture.invalid",
+            )
+        )
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+    finally:
+        monkeypatch.setattr(db_repo._db, "commit", original_commit)
+        if not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+
+    # A subsequent unrelated write must not commit an abandoned insert.
+    await db_repo.upsert_user(UserDTO(id=9102, username="next", full_name="Next"))
+    with sqlite3.connect(db_repo.db_path) as connection:
+        task_count = connection.execute(
+            "SELECT COUNT(*) FROM tasks WHERE user_id=?", (9101,)
+        ).fetchone()[0]
+        assert task_count == int(after_commit)
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM users WHERE id=?", (9102,)
+            ).fetchone()[0]
+            == 1
+        )
+
+
+@pytest.mark.asyncio
+async def test_summary_does_not_see_partial_check_transaction(db_repo, monkeypatch):
+    await db_repo.upsert_user(UserDTO(id=9103, username="summary", full_name="Summary"))
+    task_id = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=9103,
+            title="Local report fixture",
+            category="backend",
+            target_endpoint="https://fixture.invalid",
+        )
+    )
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    original_execute = db_repo._db.execute
+
+    async def delayed_execute(sql, *args, **kwargs):
+        if "INSERT INTO execution_logs" in sql:
+            entered.set()
+            await release.wait()
+        return await original_execute(sql, *args, **kwargs)
+
+    monkeypatch.setattr(db_repo._db, "execute", delayed_execute)
+    writer = asyncio.create_task(
+        db_repo.record_check_result(task_id, "failed", 5.0, "synthetic", 503, 1)
+    )
+    reader = None
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        reader = asyncio.create_task(db_repo.get_analytics_summary(9103))
+        # A summary on the shared connection would otherwise see the new
+        # task status before its corresponding log row is written.
+        await asyncio.sleep(0.05)
+        read_before_commit = reader.done()
+    finally:
+        release.set()
+        await writer
+    summary = await reader
+    assert not read_before_commit
+    assert summary["failed"] == 1
+    assert summary["checks_24h"] == 1
+
+
+@pytest.mark.asyncio
 async def test_invalid_priority_and_interval_raise_error(db_repo):
     await db_repo.upsert_user(UserDTO(id=1002, username="u2", full_name="User 2"))
     task_id = await db_repo.create_task(
