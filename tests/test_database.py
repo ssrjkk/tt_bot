@@ -804,3 +804,56 @@ def test_p95_nearest_rank_does_not_hide_slow_observation(values, expected):
     from src.database import _compute_p95
 
     assert _compute_p95(values) == expected
+
+
+@pytest.mark.asyncio
+async def test_reports_exclude_future_events_after_wall_clock_rollback(
+    db_repo, monkeypatch
+):
+    from src import database as database_module
+
+    now = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    await db_repo.upsert_user(UserDTO(id=9201, username="fixture", full_name="Fixture"))
+    task_id = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=9201,
+            title="Synthetic report",
+            category="backend",
+            target_endpoint="https://example.invalid",
+        )
+    )
+    entries = (
+        (now - timedelta(hours=24, seconds=1), "failed", 999.0),
+        (now - timedelta(hours=24), "completed", 10.0),
+        (now, "failed", 30.0),
+        (now + timedelta(seconds=1), "failed", 999.0),
+    )
+    for stamp, result, latency in entries:
+        await db_repo.add_execution_log(
+            ExecutionLogDTO(
+                id=None,
+                task_id=task_id,
+                result_status=result,
+                latency_ms=latency,
+                details="fixture",
+                executed_at=stamp.isoformat(),
+                suppressed=latency == 999.0,
+            )
+        )
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz is not None else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(database_module, "datetime", FrozenDatetime)
+    for stats in (
+        await db_repo.get_task_stats(task_id, 9201),
+        await db_repo.get_analytics_summary(9201),
+    ):
+        assert stats["checks_24h"] == 2
+        assert stats["uptime_24h_pct"] == 50.0
+        assert stats["avg_latency_ms"] == 20.0
+        assert stats["p95_latency_ms"] == 30.0
+    assert (await db_repo.get_analytics_summary(9201))["suppressed_24h"] == 0

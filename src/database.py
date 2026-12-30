@@ -881,15 +881,16 @@ class DatabaseRepository:
 
     @_consistent_read
     async def get_task_stats(self, task_id: int, user_id: int) -> Dict[str, Any]:
-        since_24h = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+        through = datetime.now(timezone.utc)
+        since_24h = (through - timedelta(hours=24)).isoformat()
         cursor = await self._db.execute(
             """
             SELECT l.result_status, l.latency_ms
             FROM execution_logs l
             JOIN tasks t ON l.task_id = t.id
-            WHERE l.task_id = ? AND t.user_id = ? AND l.executed_at >= ?
+            WHERE l.task_id = ? AND t.user_id = ? AND l.executed_at BETWEEN ? AND ?
             """,
-            (task_id, user_id, since_24h),
+            (task_id, user_id, since_24h, through.isoformat()),
         )
         rows = await cursor.fetchall()
         total = len(rows)
@@ -939,15 +940,16 @@ class DatabaseRepository:
         }
 
     async def _get_recent_log_metrics(self, user_id: int) -> Dict[str, Any]:
-        since_24h = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+        through = datetime.now(timezone.utc)
+        since_24h = (through - timedelta(hours=24)).isoformat()
         cursor_logs = await self._db.execute(
             """
             SELECT l.result_status, l.latency_ms, l.suppressed
             FROM execution_logs l
             JOIN tasks t ON l.task_id = t.id
-            WHERE t.user_id = ? AND l.executed_at >= ?
+            WHERE t.user_id = ? AND l.executed_at BETWEEN ? AND ?
             """,
-            (user_id, since_24h),
+            (user_id, since_24h, through.isoformat()),
         )
         recent_logs = await cursor_logs.fetchall()
         total_24h = len(recent_logs)
