@@ -15,7 +15,10 @@ from aiohttp import web
 from src.probes import (
     BOT_VERSION,
     EndpointProber,
+    MAX_BODY_INSPECT_BYTES,
     _is_blocked_ip,
+    _ProbeResponse,
+    _ssl_days_from_object,
     _SafeResolver,
     normalize_endpoint,
     parse_cert_days_left,
@@ -126,7 +129,9 @@ def test_recovery_cascade_is_documented():
 
 def test_verify_ssl_reports_unavailable_expired_and_skipped():
     prober = EndpointProber(timeout_sec=1.0, allow_private=True)
-    ok, days, details = prober._verify_ssl("https", None, 7, "HTTP 200 OK")
+    ok, days, details = prober._verify_ssl(
+        "https", _ssl_days_from_object(None), 7, "HTTP 200 OK"
+    )
     assert ok is False
     assert days is None
     assert "срок SSL недоступен" in details
@@ -137,17 +142,21 @@ def test_verify_ssl_reports_unavailable_expired_and_skipped():
             return {"notAfter": formatdate(expiry.timestamp(), usegmt=True)}
 
     ok_exp, days_exp, details_exp = prober._verify_ssl(
-        "https", Cert(), 7, "HTTP 200 OK"
+        "https", _ssl_days_from_object(Cert()), 7, "HTTP 200 OK"
     )
     assert ok_exp is False
     assert days_exp in {2, 3}
     assert f"SSL истекает через {days_exp} дн." in details_exp
-    assert prober._verify_ssl("http", None, 7, "HTTP 200 OK") == (
+    assert prober._verify_ssl(
+        "http", _ssl_days_from_object(None), 7, "HTTP 200 OK"
+    ) == (
         True,
         None,
         "HTTP 200 OK",
     )
-    assert prober._verify_ssl("https", None, 0, "HTTP 200 OK") == (
+    assert prober._verify_ssl(
+        "https", _ssl_days_from_object(None), 0, "HTTP 200 OK"
+    ) == (
         True,
         None,
         "HTTP 200 OK",
@@ -161,10 +170,23 @@ async def test_http_probe_uses_the_real_connection_certificate(monkeypatch):
         getpeercert=lambda: {"notAfter": formatdate(expiry.timestamp(), usegmt=True)}
     )
     transport = SimpleNamespace(get_extra_info=lambda _name: cert)
+    connection = SimpleNamespace(transport=transport)
+
+    async def start_and_release(response, _connection):
+        # Model aiohttp eagerly releasing an already-complete short response.
+        response._connection = None
+        return response
+
+    monkeypatch.setattr("aiohttp.ClientResponse.start", start_and_release)
+    started = object.__new__(_ProbeResponse)
+    await started.start(connection)
+    assert started.connection is None
+
     response = SimpleNamespace(
         status=200,
         reason="OK",
-        connection=SimpleNamespace(transport=transport),
+        connection=None,
+        probe_ssl_info=started.probe_ssl_info,
         content=SimpleNamespace(read=lambda _limit: asyncio.sleep(0, result=b"")),
     )
 
@@ -403,3 +425,42 @@ async def test_real_tcp_probe_success_and_refused():
             assert "Ошибка сети" in res_closed.details
     finally:
         await prober.close()
+
+
+@pytest.mark.asyncio
+async def test_body_probe_handles_streamed_text_across_reads_before_match():
+    async def read(_limit):
+        return next(chunks)
+
+    chunks = iter([b"prefix \xd0", b"\xb4\xd0\xb0", b" suffix"])
+    response = SimpleNamespace(content=SimpleNamespace(read=read))
+    assert await EndpointProber()._verify_body(response, "да", "HTTP 200") == (
+        True,
+        "HTTP 200",
+    )
+
+
+@pytest.mark.asyncio
+async def test_body_probe_stays_within_limit():
+    sizes = []
+
+    async def read(limit):
+        sizes.append(limit)
+        return b"x" * limit
+
+    response = SimpleNamespace(content=SimpleNamespace(read=read))
+    ok, details = await EndpointProber()._verify_body(response, "missing", "HTTP 200")
+    assert not ok
+    assert "не найдена" in details
+    assert sizes == [MAX_BODY_INSPECT_BYTES]
+
+
+@pytest.mark.asyncio
+async def test_dns_resolution_obeys_probe_timeout(monkeypatch):
+    async def slow_resolve(_host, _allow_private):
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr("src.probes._resolve_safe_ips", slow_resolve)
+    result = await EndpointProber(timeout_sec=0.01).probe("https://example.invalid")
+    assert not result.ok
+    assert "Timeout" in result.details

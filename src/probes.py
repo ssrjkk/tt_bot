@@ -47,6 +47,31 @@ def parse_cert_days_left(not_after: str) -> int:
     return int(delta.total_seconds() // 86400)
 
 
+def _ssl_days_from_object(ssl_obj: Any) -> tuple[Optional[int], Optional[str]]:
+    try:
+        cert = ssl_obj.getpeercert() if ssl_obj else None
+        not_after = cert.get("notAfter") if cert else None
+        if not not_after:
+            return None, "нет поля notAfter в сертификате"
+        return parse_cert_days_left(not_after), None
+    except Exception as exc:
+        return None, f"{type(exc).__name__}: {exc}"
+
+
+class _ProbeResponse(aiohttp.ClientResponse):
+    """Capture the certificate of this request before aiohttp releases it."""
+
+    async def start(self, connection):
+        # ClientResponse.start() registers its EOF callback. A short or empty
+        # response may already be at EOF, so resp.connection can be None by the
+        # time session.get() returns. Capture the peer from the real connection
+        # now; do not open a second TLS connection to a possibly different peer.
+        transport = connection.transport
+        ssl_obj = transport.get_extra_info("ssl_object") if transport else None
+        self.probe_ssl_info = _ssl_days_from_object(ssl_obj)
+        return await super().start(connection)
+
+
 async def _resolve_safe_ips(host: str, allow_private: bool) -> List[str]:
     loop = asyncio.get_running_loop()
     infos = await loop.getaddrinfo(host, None, type=socket.SOCK_STREAM)
@@ -110,6 +135,7 @@ class EndpointProber:
             self._session = aiohttp.ClientSession(
                 timeout=timeout,
                 connector=connector,
+                response_class=_ProbeResponse,
                 headers={"User-Agent": self.user_agent},
             )
         return self._session
@@ -127,26 +153,27 @@ class EndpointProber:
         ssl_min_days: int = 14,
     ) -> ProbeResult:
         try:
-            url = normalize_endpoint(raw_endpoint)
-            parsed = urlparse(url)
-            if parsed.scheme not in ALLOWED_SCHEMES or not parsed.hostname:
-                return ProbeResult(
-                    ok=False,
-                    details=f"Неподдерживаемый формат адреса: {raw_endpoint}",
+            async with asyncio.timeout(self.timeout_sec):
+                url = normalize_endpoint(raw_endpoint)
+                parsed = urlparse(url)
+                if parsed.scheme not in ALLOWED_SCHEMES or not parsed.hostname:
+                    return ProbeResult(
+                        ok=False,
+                        details=f"Неподдерживаемый формат адреса: {raw_endpoint}",
+                    )
+                ips = await _resolve_safe_ips(parsed.hostname, self.allow_private)
+                if parsed.scheme == "tcp":
+                    return await self._probe_tcp(parsed.hostname, ips[0], parsed.port)
+                return await self._probe_http(
+                    url,
+                    parsed.scheme,
+                    parsed.hostname,
+                    ips[0],
+                    parsed.port or (443 if parsed.scheme == "https" else 80),
+                    expected_status,
+                    expected_text,
+                    ssl_min_days,
                 )
-            ips = await _resolve_safe_ips(parsed.hostname, self.allow_private)
-            if parsed.scheme == "tcp":
-                return await self._probe_tcp(parsed.hostname, ips[0], parsed.port)
-            return await self._probe_http(
-                url,
-                parsed.scheme,
-                parsed.hostname,
-                ips[0],
-                parsed.port or (443 if parsed.scheme == "https" else 80),
-                expected_status,
-                expected_text,
-                ssl_min_days,
-            )
         except (ValueError, PermissionError) as exc:
             return ProbeResult(ok=False, details=str(exc))
         except (asyncio.TimeoutError, TimeoutError):
@@ -174,17 +201,6 @@ class EndpointProber:
         await writer.wait_closed()
         return ProbeResult(ok=True, details=f"TCP OK ({host}:{port})")
 
-    @staticmethod
-    def _ssl_days_from_object(ssl_obj: Any) -> tuple[Optional[int], Optional[str]]:
-        try:
-            cert = ssl_obj.getpeercert() if ssl_obj else None
-            not_after = cert.get("notAfter") if cert else None
-            if not not_after:
-                return None, "нет поля notAfter в сертификате"
-            return parse_cert_days_left(not_after), None
-        except Exception as exc:
-            return None, f"{type(exc).__name__}: {exc}"
-
     async def _inspect_ssl_days(
         self, host: str, resolved_ip: str, port: int
     ) -> tuple[Optional[int], Optional[str]]:
@@ -197,7 +213,7 @@ class EndpointProber:
                 timeout=min(5.0, self.timeout_sec),
             )
             try:
-                return self._ssl_days_from_object(writer.get_extra_info("ssl_object"))
+                return _ssl_days_from_object(writer.get_extra_info("ssl_object"))
             finally:
                 writer.close()
                 await writer.wait_closed()
@@ -215,22 +231,30 @@ class EndpointProber:
     ) -> tuple[bool, str]:
         if not expected_text:
             return True, details
-        chunk = await resp.content.read(MAX_BODY_INSPECT_BYTES)
-        body = chunk.decode("utf-8", errors="ignore")
-        if expected_text in body:
-            return True, details
+        body = bytearray()
+        needle = expected_text.encode("utf-8")
+        # StreamReader.read(n) can return as soon as *some* bytes are available,
+        # not necessarily n bytes. Read until a match, EOF, or the advertised
+        # byte budget, keeping partial UTF-8 characters and matches across reads.
+        while len(body) < MAX_BODY_INSPECT_BYTES:
+            chunk = await resp.content.read(MAX_BODY_INSPECT_BYTES - len(body))
+            if not chunk:
+                break
+            body.extend(chunk)
+            if needle in body:
+                return True, details
         return False, f"{details} (не найдена строка «{expected_text[:30]}»)"
 
     @staticmethod
     def _verify_ssl(
         scheme: str,
-        ssl_obj: Any,
+        ssl_info: tuple[Optional[int], Optional[str]],
         ssl_min_days: int,
         details: str,
     ) -> tuple[bool, Optional[int], str]:
         if scheme != "https" or ssl_min_days <= 0:
             return True, None, details
-        ssl_days, ssl_error = EndpointProber._ssl_days_from_object(ssl_obj)
+        ssl_days, ssl_error = ssl_info
         if ssl_days is None:
             return False, None, f"{details} · срок SSL недоступен: {ssl_error}"
         if ssl_days < ssl_min_days:
@@ -255,15 +279,12 @@ class EndpointProber:
             details = f"HTTP {status} {resp.reason or ''}".strip()
             if ok:
                 ok, details = await self._verify_body(resp, expected_text, details)
-            ssl_obj = None
-            if scheme == "https" and resp.connection is not None:
-                transport = resp.connection.transport
-                ssl_obj = transport.get_extra_info("ssl_object") if transport else None
+            ssl_info = resp.probe_ssl_info
 
         ssl_days: Optional[int] = None
         if ok:
             ok, ssl_days, details = self._verify_ssl(
-                scheme, ssl_obj, ssl_min_days, details
+                scheme, ssl_info, ssl_min_days, details
             )
 
         return ProbeResult(
