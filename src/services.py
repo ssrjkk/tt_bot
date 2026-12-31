@@ -72,13 +72,19 @@ class AsyncWorkerPool:
         if self._workers:
             await asyncio.gather(*self._workers, return_exceptions=True)
         self._workers.clear()
-        self._in_flight.clear()
         runs = list(self._runs.values())
         for run in runs:
             run.cancel()
         if runs:
             await asyncio.gather(*runs, return_exceptions=True)
         self._runs.clear()
+        # The timed-out drain may have left jobs that no worker ever dequeued.
+        # Drop those now; retaining them after clearing in-flight state permits
+        # duplicate work on restart and leaves queue.join() permanently blocked.
+        while not self.queue.empty():
+            self.queue.get_nowait()
+            self.queue.task_done()
+        self._in_flight.clear()
 
     async def enqueue_task(self, task_id: int) -> bool:
         if task_id in self._in_flight:
@@ -161,6 +167,11 @@ class AsyncWorkerPool:
     async def execute_task_immediately(
         self, task_id: int, user_id: Optional[int] = None
     ) -> Optional[ExecutionLogDTO]:
+        # Coalescing must not bypass the caller's task ownership check.
+        if user_id is not None and not await self.repo.get_task_by_id(
+            task_id, user_id=user_id
+        ):
+            raise ValueError(f"Задача #{task_id} не найдена в БД")
         running = self._runs.get(task_id)
         if running is not None:
             return await asyncio.shield(running)
@@ -183,23 +194,25 @@ class AsyncWorkerPool:
             raise ValueError(f"Задача #{task_id} не найдена в БД")
 
         prev_failures = task.consecutive_failures
-        await self.repo.update_task_status(task_id, "running")
-        start_ts = time.perf_counter()
-        result = await self._run_probe(task)
-        elapsed_ms = round((time.perf_counter() - start_ts) * 1000.0, 2)
-
-        final_status = "completed" if result.ok else "failed"
-        new_failures = 0 if result.ok else prev_failures + 1
-        threshold_reached = new_failures >= max(1, task.alert_threshold)
-        was_incident = task.incident_active
-        previous_cascade = task.cascade_pending
-
-        root = await self.repo.find_root_cause(task_id)
-        incident_active, pending_alert, cascade_pending = self._next_probe_state(
-            task, result.ok, new_failures, root is not None
-        )
-        suppressed = bool(root and (was_incident or threshold_reached or pending_alert))
         try:
+            await self.repo.update_task_status(task_id, "running")
+            start_ts = time.perf_counter()
+            result = await self._run_probe(task)
+            elapsed_ms = round((time.perf_counter() - start_ts) * 1000.0, 2)
+
+            final_status = "completed" if result.ok else "failed"
+            new_failures = 0 if result.ok else prev_failures + 1
+            threshold_reached = new_failures >= max(1, task.alert_threshold)
+            was_incident = task.incident_active
+            previous_cascade = task.cascade_pending
+
+            root = await self.repo.find_root_cause(task_id)
+            incident_active, pending_alert, cascade_pending = self._next_probe_state(
+                task, result.ok, new_failures, root is not None
+            )
+            suppressed = bool(
+                root and (was_incident or threshold_reached or pending_alert)
+            )
             log_dto = await self.repo.record_check_result(
                 task_id=task_id,
                 result_status=final_status,
@@ -214,10 +227,17 @@ class AsyncWorkerPool:
                 pending_alert=pending_alert,
                 cascade_pending=cascade_pending,
             )
-        except Exception:
-            logger.exception("Не удалось сохранить результат проверки #%s", task_id)
+        except asyncio.CancelledError:
+            # The repository rolls back interrupted saves. If the commit
+            # already succeeded, keep its status and log; otherwise restore
+            # the abandoned running check for the scheduler.
             with suppress(Exception):
-                await self.repo.update_task_status(task_id, task.status)
+                await self.repo.restore_running_task_status(task_id, task.status)
+            raise
+        except Exception:
+            logger.exception("Could not save check result for task #%s", task_id)
+            with suppress(Exception):
+                await self.repo.restore_running_task_status(task_id, task.status)
             return None
 
         if log_dto is None:
@@ -230,15 +250,16 @@ class AsyncWorkerPool:
         await self._maybe_notify(task, log_dto)
         cascade_due = result.ok and root is None and (was_incident or previous_cascade)
         if cascade_due:
-            try:
-                await self.run_task_children(task_id, task.user_id)
-                await self.repo.set_task_cascade_pending(task_id, task.user_id, False)
-                task.cascade_pending = False
-            except Exception:
-                logger.exception(
-                    "Failed to queue recovery cascade for task #%s", task_id
-                )
+            await self._queue_recovery_cascade(task_id, task)
         return log_dto
+
+    async def _queue_recovery_cascade(self, task_id: int, task: TaskDTO) -> None:
+        try:
+            await self.run_task_children(task_id, task.user_id)
+            await self.repo.set_task_cascade_pending(task_id, task.user_id, False)
+            task.cascade_pending = False
+        except Exception:
+            logger.exception("Failed to queue recovery cascade for task #%s", task_id)
 
     @staticmethod
     def _alert_event(

@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional
 
 import aiosqlite
 
-from src.models import ExecutionLogDTO, TaskDTO, UserDTO
+from src.models import ExecutionLogDTO, TaskDTO, UserDTO, report_latency
 
 TASK_MIGRATIONS = (
     ("check_interval_sec", "INTEGER NOT NULL DEFAULT 0"),
@@ -54,17 +54,77 @@ def _row_to_log(row: aiosqlite.Row) -> ExecutionLogDTO:
     return ExecutionLogDTO(**data)
 
 
+def _utc_log_stamp(value: object) -> Optional[str]:
+    """Sort persisted ISO calendar timestamps by instant; legacy naive means UTC."""
+    if not isinstance(value, str) or value[4:5] != "-" or value[7:8] != "-":
+        return None
+    try:
+        stamp = datetime.fromisoformat(value)
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return stamp.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    except (ValueError, OverflowError):
+        return None
+
+
+# Keep the task/date index usable: a UTC offset can only move an ISO date
+# by one calendar day. Compare exact instants (including microseconds) only
+# for candidates. Invalid dates are neither measurements nor proof of expiry.
+_LOG_WINDOW = """
+    l.executed_at >= date(:since, '-1 day')
+    AND l.executed_at < date(:through, '+2 days')
+    AND utc_log_stamp(l.executed_at) BETWEEN :since AND :through
+"""
+
+
 def _compute_p95(values: List[float]) -> float:
+    """Nearest-rank P95: at least 95 percent of observations are at or below it."""
     if not values:
         return 0.0
     ordered = sorted(values)
-    idx = min(len(ordered) - 1, int(0.95 * (len(ordered) - 1)))
-    return round(ordered[idx], 2)
+    rank = (95 * len(ordered) + 99) // 100
+    return round(ordered[rank - 1], 2)
+
+
+def _latency_metrics(rows: List[aiosqlite.Row]) -> Dict[str, Any]:
+    values = [
+        value
+        for row in rows
+        if (value := report_latency(row["latency_ms"])) is not None
+    ]
+    peak = max(values, default=0.0)
+    # Normalize before summing so even large finite observations cannot
+    # overflow the average. Missing observations don't become artificial zeroes.
+    avg = peak * (sum(value / peak for value in values) / len(values)) if peak else 0.0
+    return {
+        "latency_samples_24h": len(values),
+        "avg_latency_ms": round(avg, 2),
+        "p95_latency_ms": _compute_p95(values),
+    }
 
 
 def _serialized_write(method):
     @wraps(method)
     async def locked(self, *args, **kwargs):
+        async with self._write_lock:
+            try:
+                return await method(self, *args, **kwargs)
+            except BaseException:
+                # A cancelled await does not undo an SQLite statement already
+                # executed on the connection. Roll back before another writer
+                # gets the shared connection and could commit it by accident.
+                if self._db is not None:
+                    await self._db.rollback()
+                raise
+
+    return locked
+
+
+def _consistent_read(method):
+    @wraps(method)
+    async def locked(self, *args, **kwargs):
+        # SQLite reads on this shared connection otherwise see uncommitted
+        # writes from other coroutines, including half of a check result.
         async with self._write_lock:
             return await method(self, *args, **kwargs)
 
@@ -86,6 +146,9 @@ class DatabaseRepository:
 
         self._db = await aiosqlite.connect(self.db_path)
         self._db.row_factory = aiosqlite.Row
+        await self._db.create_function(
+            "utc_log_stamp", 1, _utc_log_stamp, deterministic=True
+        )
         await self._apply_pragmas()
         await self._create_tables()
         await self._migrate_schema()
@@ -325,6 +388,20 @@ class DatabaseRepository:
         cursor = await self._db.execute(
             "UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?",
             (new_status, now, task_id),
+        )
+        await self._db.commit()
+        return cursor.rowcount > 0
+
+    @_serialized_write
+    async def restore_running_task_status(
+        self, task_id: int, previous_status: str
+    ) -> bool:
+        """Restore an abandoned check without overwriting a committed result."""
+        now = datetime.now(timezone.utc).isoformat()
+        cursor = await self._db.execute(
+            "UPDATE tasks SET status = ?, updated_at = ? "
+            "WHERE id = ? AND status = 'running'",
+            (previous_status, now, task_id),
         )
         await self._db.commit()
         return cursor.rowcount > 0
@@ -665,15 +742,15 @@ class DatabaseRepository:
             params.append(int(cascade_pending))
         state_sql = ", " + ", ".join(state_sets) if state_sets else ""
         params.append(task_id)
-        cursor = await self._db.execute(
-            "UPDATE tasks SET status = ?, consecutive_failures = ?, "
-            "last_checked_at = ?, updated_at = ?" + state_sql + " WHERE id = ?",
-            tuple(params),
-        )
-        if cursor.rowcount == 0:
-            await self._db.rollback()
-            return None
         try:
+            cursor = await self._db.execute(
+                "UPDATE tasks SET status = ?, consecutive_failures = ?, "
+                "last_checked_at = ?, updated_at = ?" + state_sql + " WHERE id = ?",
+                tuple(params),
+            )
+            if cursor.rowcount == 0:
+                await self._db.rollback()
+                return None
             insert = await self._db.execute(
                 """
                 INSERT INTO execution_logs (
@@ -694,10 +771,10 @@ class DatabaseRepository:
                     now,
                 ),
             )
-        except Exception:
+            await self._db.commit()
+        except BaseException:
             await self._db.rollback()
             raise
-        await self._db.commit()
         return ExecutionLogDTO(
             id=insert.lastrowid,
             task_id=task_id,
@@ -761,6 +838,7 @@ class DatabaseRepository:
         await self._db.commit()
         return cursor.lastrowid
 
+    @_consistent_read
     async def get_task_logs(
         self, task_id: int, limit: int = 10, user_id: Optional[int] = None
     ) -> List[ExecutionLogDTO]:
@@ -783,6 +861,7 @@ class DatabaseRepository:
         rows = await cursor.fetchall()
         return [_row_to_log(r) for r in rows]
 
+    @_consistent_read
     async def get_recent_incidents(
         self, user_id: int, limit: int = 10
     ) -> List[Dict[str, Any]]:
@@ -815,8 +894,21 @@ class DatabaseRepository:
             if not task.last_checked_at:
                 due.append(task)
                 continue
-            last_dt = datetime.fromisoformat(task.last_checked_at)
-            if (now - last_dt).total_seconds() >= task.check_interval_sec:
+            try:
+                last_dt = datetime.fromisoformat(task.last_checked_at)
+            except (TypeError, ValueError, OverflowError):
+                # A corrupt legacy timestamp must not abort scheduling for
+                # every monitor. A fresh check will replace it.
+                due.append(task)
+                continue
+            if last_dt.tzinfo is None:
+                # Historical SQLite timestamps were stored in UTC without
+                # an offset; current writes always include the UTC offset.
+                last_dt = last_dt.replace(tzinfo=timezone.utc)
+            age = (now - last_dt).total_seconds()
+            if age < 0 or age >= task.check_interval_sec:
+                # A wall-clock correction can make the previous check look
+                # like a future event. Don't suspend the monitor until then.
                 due.append(task)
         return due
 
@@ -824,24 +916,33 @@ class DatabaseRepository:
     async def prune_old_logs(self, retention_days: int = 30) -> int:
         cutoff = (
             datetime.now(timezone.utc) - timedelta(days=retention_days)
-        ).isoformat()
+        ).isoformat(timespec="microseconds")
         cursor = await self._db.execute(
-            "DELETE FROM execution_logs WHERE executed_at < ?",
-            (cutoff,),
+            """DELETE FROM execution_logs
+               WHERE executed_at < date(:cutoff, '+2 days')
+                 AND utc_log_stamp(executed_at) < :cutoff""",
+            {"cutoff": cutoff},
         )
         await self._db.commit()
         return cursor.rowcount
 
+    @_consistent_read
     async def get_task_stats(self, task_id: int, user_id: int) -> Dict[str, Any]:
-        since_24h = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+        through = datetime.now(timezone.utc)
+        since_24h = (through - timedelta(hours=24)).isoformat(timespec="microseconds")
         cursor = await self._db.execute(
-            """
+            f"""
             SELECT l.result_status, l.latency_ms
             FROM execution_logs l
             JOIN tasks t ON l.task_id = t.id
-            WHERE l.task_id = ? AND t.user_id = ? AND l.executed_at >= ?
+            WHERE l.task_id = :task AND t.user_id = :user AND {_LOG_WINDOW}
             """,
-            (task_id, user_id, since_24h),
+            {
+                "task": task_id,
+                "user": user_id,
+                "since": since_24h,
+                "through": through.isoformat(timespec="microseconds"),
+            },
         )
         rows = await cursor.fetchall()
         total = len(rows)
@@ -849,18 +950,16 @@ class DatabaseRepository:
             return {
                 "checks_24h": 0,
                 "uptime_24h_pct": 100.0,
-                "avg_latency_ms": 0.0,
-                "p95_latency_ms": 0.0,
+                **_latency_metrics([]),
             }
-        lats = [float(r["latency_ms"]) for r in rows]
         ok_cnt = sum(1 for r in rows if r["result_status"] == "completed")
         return {
             "checks_24h": total,
             "uptime_24h_pct": round((ok_cnt / total) * 100.0, 2),
-            "avg_latency_ms": round(sum(lats) / total, 2),
-            "p95_latency_ms": _compute_p95(lats),
+            **_latency_metrics(rows),
         }
 
+    @_consistent_read
     async def get_analytics_summary(self, user_id: int) -> Dict[str, Any]:
         cursor = await self._db.execute(
             """
@@ -890,31 +989,33 @@ class DatabaseRepository:
         }
 
     async def _get_recent_log_metrics(self, user_id: int) -> Dict[str, Any]:
-        since_24h = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+        through = datetime.now(timezone.utc)
+        since_24h = (through - timedelta(hours=24)).isoformat(timespec="microseconds")
         cursor_logs = await self._db.execute(
-            """
+            f"""
             SELECT l.result_status, l.latency_ms, l.suppressed
             FROM execution_logs l
             JOIN tasks t ON l.task_id = t.id
-            WHERE t.user_id = ? AND l.executed_at >= ?
+            WHERE t.user_id = :user AND {_LOG_WINDOW}
             """,
-            (user_id, since_24h),
+            {
+                "user": user_id,
+                "since": since_24h,
+                "through": through.isoformat(timespec="microseconds"),
+            },
         )
         recent_logs = await cursor_logs.fetchall()
         total_24h = len(recent_logs)
         if not total_24h:
             return {
-                "avg_latency_ms": 0.0,
-                "p95_latency_ms": 0.0,
+                **_latency_metrics([]),
                 "uptime_24h_pct": 100.0,
                 "checks_24h": 0,
                 "suppressed_24h": 0,
             }
-        latencies = [float(r["latency_ms"]) for r in recent_logs]
         ok_24h = sum(1 for r in recent_logs if r["result_status"] == "completed")
         return {
-            "avg_latency_ms": round(sum(latencies) / total_24h, 2),
-            "p95_latency_ms": _compute_p95(latencies),
+            **_latency_metrics(recent_logs),
             "uptime_24h_pct": round((ok_24h / total_24h) * 100.0, 2),
             "checks_24h": total_24h,
             "suppressed_24h": sum(1 for r in recent_logs if r["suppressed"]),

@@ -593,6 +593,40 @@ async def test_concurrent_direct_execution_coalesces(db_repo):
 
 
 @pytest.mark.asyncio
+async def test_inflight_result_stays_scoped_to_task_owner(db_repo):
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def synthetic_probe(_endpoint):
+        started.set()
+        await release.wait()
+        return ProbeResult(ok=True, details="synthetic")
+
+    await db_repo.upsert_user(UserDTO(id=2021, username="owner", full_name="Owner"))
+    await db_repo.upsert_user(UserDTO(id=2022, username="other", full_name="Other"))
+    task_id = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2021,
+            title="Fixture",
+            category="backend",
+            target_endpoint="https://fixture.invalid",
+        )
+    )
+    pool = AsyncWorkerPool(repo=db_repo, probe_func=synthetic_probe)
+    first = asyncio.create_task(pool.execute_task_immediately(task_id, user_id=2021))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        with pytest.raises(ValueError, match="не найдена"):
+            await asyncio.wait_for(
+                pool.execute_task_immediately(task_id, user_id=2022), timeout=2
+            )
+    finally:
+        release.set()
+        await first
+
+
+@pytest.mark.asyncio
 async def test_worker_pool_queue_is_bounded_without_inflight_leak(db_repo):
     await db_repo.upsert_user(UserDTO(id=2019, username="full", full_name="Full"))
     first = await db_repo.create_task(
@@ -674,6 +708,151 @@ async def test_worker_pool_stop_drain_timeout(db_repo):
     await asyncio.wait_for(started.wait(), timeout=2.0)
     await pool.stop(drain_timeout=0.05)
     assert pool._workers == []
+
+
+@pytest.mark.asyncio
+async def test_timed_out_stop_releases_active_and_queued_checks(db_repo):
+    started = asyncio.Event()
+
+    async def slow_probe(_ep):
+        started.set()
+        await asyncio.Event().wait()
+
+    await db_repo.upsert_user(UserDTO(id=2031, username="stop", full_name="Stop"))
+    ids = [
+        await db_repo.create_task(
+            TaskDTO(
+                id=None,
+                user_id=2031,
+                title=title,
+                category="backend",
+                target_endpoint="https://fixture.invalid",
+                check_interval_sec=60,
+            )
+        )
+        for title in ("Active", "Queued")
+    ]
+    pool = AsyncWorkerPool(repo=db_repo, workers_count=1, probe_func=slow_probe)
+    await pool.start()
+    await pool.enqueue_task(ids[0])
+    await asyncio.wait_for(started.wait(), timeout=2)
+    await pool.enqueue_task(ids[1])
+    await pool.stop(drain_timeout=0.01)
+
+    assert pool.queue.empty()
+    await asyncio.wait_for(pool.queue.join(), timeout=1)
+    assert not pool._in_flight
+    assert not pool._runs
+    assert {t.id for t in await db_repo.get_due_tasks()} >= set(ids)
+
+
+@pytest.mark.asyncio
+async def test_root_lookup_failure_restores_status_and_allows_retry(
+    db_repo, monkeypatch
+):
+    async def ok_probe(_ep):
+        return ProbeResult(ok=True, details="mock")
+
+    await db_repo.upsert_user(UserDTO(id=2032, username="root", full_name="Root"))
+    tid = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2032,
+            title="Root lookup",
+            category="backend",
+            target_endpoint="https://fixture.invalid",
+            check_interval_sec=60,
+        )
+    )
+    original = db_repo.find_root_cause
+
+    async def broken_read(_task_id):
+        raise sqlite3.OperationalError("temporary read error")
+
+    monkeypatch.setattr(db_repo, "find_root_cause", broken_read)
+    pool = AsyncWorkerPool(repo=db_repo, probe_func=ok_probe)
+    assert await pool.execute_task_immediately(tid) is None
+    task = await db_repo.get_task_by_id(tid)
+    assert task.status == "pending"
+    assert task.last_checked_at is None
+    assert tid in [t.id for t in await db_repo.get_due_tasks()]
+
+    monkeypatch.setattr(db_repo, "find_root_cause", original)
+    assert await pool.execute_task_immediately(tid) is not None
+    assert (await db_repo.get_task_by_id(tid)).status == "completed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["before_log", "after_commit"])
+async def test_cancelled_result_save_keeps_status_and_log_atomic(
+    db_repo, monkeypatch, when
+):
+    await db_repo.upsert_user(UserDTO(id=2033, username="atomic", full_name="Atomic"))
+    tid = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=2033,
+            title="Atomic check",
+            category="backend",
+            target_endpoint="https://fixture.invalid",
+            check_interval_sec=60,
+        )
+    )
+    entered = asyncio.Event()
+    original_execute = db_repo._db.execute
+    original_commit = db_repo._db.commit
+    commits = 0
+
+    async def delayed_execute(sql, *args, **kwargs):
+        if when == "before_log" and "INSERT INTO execution_logs" in sql:
+            entered.set()
+            await asyncio.Event().wait()
+        return await original_execute(sql, *args, **kwargs)
+
+    async def delayed_commit():
+        nonlocal commits
+        await original_commit()
+        commits += 1
+        if when == "after_commit" and commits == 2:
+            entered.set()
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(db_repo._db, "execute", delayed_execute)
+    monkeypatch.setattr(db_repo._db, "commit", delayed_commit)
+
+    async def ok_probe(_ep):
+        return ProbeResult(ok=True, details="synthetic")
+
+    pool = AsyncWorkerPool(repo=db_repo, probe_func=ok_probe)
+    pending = asyncio.create_task(pool.execute_task_immediately(tid))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        await pool.stop(drain_timeout=0.01)
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+    finally:
+        await pool.stop(drain_timeout=0.01)
+        await asyncio.gather(pending, return_exceptions=True)
+
+    # A later unrelated write must never commit an incomplete check.
+    await db_repo.upsert_user(UserDTO(id=2034, username="other", full_name="Other"))
+    conn = sqlite3.connect(db_repo.db_path)
+    try:
+        status, checked = conn.execute(
+            "SELECT status,last_checked_at FROM tasks WHERE id=?", (tid,)
+        ).fetchone()
+        count = conn.execute(
+            "SELECT COUNT(*) FROM execution_logs WHERE task_id=?", (tid,)
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    if when == "before_log":
+        assert (status, checked, count) == ("pending", None, 0)
+        assert tid in [t.id for t in await db_repo.get_due_tasks()]
+    else:
+        assert status == "completed"
+        assert checked is not None
+        assert count == 1
 
 
 @pytest.mark.asyncio

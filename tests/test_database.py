@@ -49,6 +49,102 @@ async def test_user_upsert_and_task_crud(db_repo):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("after_commit", [False, True])
+async def test_cancelled_generic_write_does_not_leak_into_next_commit(
+    db_repo, monkeypatch, after_commit
+):
+    await db_repo.upsert_user(UserDTO(id=9101, username="fixture", full_name="Fixture"))
+    entered = asyncio.Event()
+    original_commit = db_repo._db.commit
+
+    async def delayed_commit():
+        if after_commit:
+            await original_commit()
+        entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(db_repo._db, "commit", delayed_commit)
+    pending = asyncio.create_task(
+        db_repo.create_task(
+            TaskDTO(
+                id=None,
+                user_id=9101,
+                title="Local cancellation fixture",
+                category="backend",
+                target_endpoint="https://fixture.invalid",
+            )
+        )
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+    finally:
+        monkeypatch.setattr(db_repo._db, "commit", original_commit)
+        if not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+
+    # A subsequent unrelated write must not commit an abandoned insert.
+    await db_repo.upsert_user(UserDTO(id=9102, username="next", full_name="Next"))
+    with sqlite3.connect(db_repo.db_path) as connection:
+        task_count = connection.execute(
+            "SELECT COUNT(*) FROM tasks WHERE user_id=?", (9101,)
+        ).fetchone()[0]
+        assert task_count == int(after_commit)
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM users WHERE id=?", (9102,)
+            ).fetchone()[0]
+            == 1
+        )
+
+
+@pytest.mark.asyncio
+async def test_summary_does_not_see_partial_check_transaction(db_repo, monkeypatch):
+    await db_repo.upsert_user(UserDTO(id=9103, username="summary", full_name="Summary"))
+    task_id = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=9103,
+            title="Local report fixture",
+            category="backend",
+            target_endpoint="https://fixture.invalid",
+        )
+    )
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    original_execute = db_repo._db.execute
+
+    async def delayed_execute(sql, *args, **kwargs):
+        if "INSERT INTO execution_logs" in sql:
+            entered.set()
+            await release.wait()
+        return await original_execute(sql, *args, **kwargs)
+
+    monkeypatch.setattr(db_repo._db, "execute", delayed_execute)
+    writer = asyncio.create_task(
+        db_repo.record_check_result(task_id, "failed", 5.0, "synthetic", 503, 1)
+    )
+    reader = None
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        reader = asyncio.create_task(db_repo.get_analytics_summary(9103))
+        # A summary on the shared connection would otherwise see the new
+        # task status before its corresponding log row is written.
+        await asyncio.sleep(0.05)
+        read_before_commit = reader.done()
+    finally:
+        release.set()
+        await writer
+    summary = await reader
+    assert not read_before_commit
+    assert summary["failed"] == 1
+    assert summary["checks_24h"] == 1
+
+
+@pytest.mark.asyncio
 async def test_invalid_priority_and_interval_raise_error(db_repo):
     await db_repo.upsert_user(UserDTO(id=1002, username="u2", full_name="User 2"))
     task_id = await db_repo.create_task(
@@ -131,7 +227,7 @@ async def test_pagination_analytics_due_and_prune(db_repo):
 
     summary = await db_repo.get_analytics_summary(1005)
     assert summary["uptime_24h_pct"] == 80.0
-    assert summary["p95_latency_ms"] >= 100.0
+    assert summary["p95_latency_ms"] == 200.0
 
     very_old = (datetime.now(timezone.utc) - timedelta(days=45)).isoformat()
     await db_repo.add_execution_log(
@@ -145,6 +241,42 @@ async def test_pagination_analytics_due_and_prune(db_repo):
         )
     )
     assert await db_repo.prune_old_logs(retention_days=30) == 1
+
+
+@pytest.mark.asyncio
+async def test_due_tasks_handles_legacy_damaged_and_future_timestamps(db_repo):
+    await db_repo.upsert_user(UserDTO(id=1041, username="clock", full_name="Clock"))
+    now = datetime.now(timezone.utc)
+    stamps = {
+        "never": None,
+        "malformed": "not-a-date",
+        "legacy_old": (now - timedelta(minutes=5)).replace(tzinfo=None).isoformat(),
+        "legacy_recent": (now - timedelta(seconds=5)).replace(tzinfo=None).isoformat(),
+        "future": (now + timedelta(days=1)).isoformat(),
+        "recent": (now - timedelta(seconds=5)).isoformat(),
+        "offset_old": (now - timedelta(minutes=5))
+        .astimezone(timezone(timedelta(hours=3)))
+        .isoformat(),
+    }
+    for name, timestamp in stamps.items():
+        await db_repo.create_task(
+            TaskDTO(
+                id=None,
+                user_id=1041,
+                title=name,
+                category="backend",
+                target_endpoint="https://fixture.invalid",
+                check_interval_sec=60,
+                last_checked_at=timestamp,
+            )
+        )
+    assert {task.title for task in await db_repo.get_due_tasks()} == {
+        "never",
+        "malformed",
+        "legacy_old",
+        "future",
+        "offset_old",
+    }
 
 
 @pytest.mark.asyncio
@@ -655,3 +787,219 @@ async def test_suppression_is_persisted_and_surfaced(db_repo):
     assert plain.suppressed is False
     assert plain.root_task_id is None
     assert (await db_repo.get_analytics_summary(4107))["suppressed_24h"] == 1
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ([], 0.0),
+        ([5.0], 5.0),
+        ([90.0, 10.0], 90.0),
+        (list(range(1, 21)), 19.0),
+        (list(range(20, 0, -1)), 19.0),
+        (list(range(1, 101)), 95.0),
+    ],
+)
+def test_p95_nearest_rank_does_not_hide_slow_observation(values, expected):
+    from src.database import _compute_p95
+
+    assert _compute_p95(values) == expected
+
+
+@pytest.mark.asyncio
+async def test_reports_exclude_future_events_after_wall_clock_rollback(
+    db_repo, monkeypatch
+):
+    from src import database as database_module
+
+    now = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+    await db_repo.upsert_user(UserDTO(id=9201, username="fixture", full_name="Fixture"))
+    task_id = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=9201,
+            title="Synthetic report",
+            category="backend",
+            target_endpoint="https://example.invalid",
+        )
+    )
+    entries = (
+        (now - timedelta(hours=24, seconds=1), "failed", 999.0),
+        (now - timedelta(hours=24), "completed", 10.0),
+        (now, "failed", 30.0),
+        (now + timedelta(seconds=1), "failed", 999.0),
+    )
+    for stamp, result, latency in entries:
+        await db_repo.add_execution_log(
+            ExecutionLogDTO(
+                id=None,
+                task_id=task_id,
+                result_status=result,
+                latency_ms=latency,
+                details="fixture",
+                executed_at=stamp.isoformat(),
+                suppressed=latency == 999.0,
+            )
+        )
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz is not None else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(database_module, "datetime", FrozenDatetime)
+    for stats in (
+        await db_repo.get_task_stats(task_id, 9201),
+        await db_repo.get_analytics_summary(9201),
+    ):
+        assert stats["checks_24h"] == 2
+        assert stats["uptime_24h_pct"] == 50.0
+        assert stats["avg_latency_ms"] == 20.0
+        assert stats["p95_latency_ms"] == 30.0
+    assert (await db_repo.get_analytics_summary(9201))["suppressed_24h"] == 0
+
+
+@pytest.mark.asyncio
+async def test_latency_reports_separate_invalid_observations_from_valid_zero(db_repo):
+    await db_repo.upsert_user(UserDTO(id=9202, username="fixture", full_name="Fixture"))
+    task_id = await db_repo.create_task(
+        TaskDTO(
+            id=None,
+            user_id=9202,
+            title="Synthetic report",
+            category="backend",
+            target_endpoint="https://example.invalid",
+        )
+    )
+    for latency in (0.0, 10.0, float("inf"), -1.0, "damaged"):
+        await db_repo.add_execution_log(
+            ExecutionLogDTO(
+                id=None,
+                task_id=task_id,
+                result_status="completed",
+                latency_ms=latency,
+                details="fixture",
+            )
+        )
+    for stats in (
+        await db_repo.get_task_stats(task_id, 9202),
+        await db_repo.get_analytics_summary(9202),
+    ):
+        assert stats["checks_24h"] == 5
+        assert stats["latency_samples_24h"] == 2
+        assert stats["uptime_24h_pct"] == 100.0
+        assert stats["avg_latency_ms"] == 5.0
+        assert stats["p95_latency_ms"] == 10.0
+
+
+@pytest.mark.parametrize(
+    "value", [None, True, "damaged", float("inf"), float("nan"), -1]
+)
+def test_invalid_latency_returns_no_measurement(value):
+    from src.models import report_latency
+
+    assert report_latency(value) is None
+
+
+@pytest.mark.asyncio
+async def test_offset_logs_use_instants_in_rolling_reports_and_retention(
+    db_repo, monkeypatch
+):
+    from src import database as database_module
+
+    now = datetime(2026, 1, 1, 12, 0, 0, 123456, tzinfo=timezone.utc)
+    since = now - timedelta(days=1)
+    tick = timedelta(microseconds=1)
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz is not None else now.replace(tzinfo=None)
+
+    monkeypatch.setattr(database_module, "datetime", FrozenDatetime)
+    await db_repo.upsert_user(UserDTO(id=9210, username="fixture", full_name="Fixture"))
+    task = TaskDTO(None, 9210, "Report", "local", "https://example.invalid")
+    tid = await db_repo.create_task(task)
+    stamps = (
+        ("expired", since - tick, 5, 666),
+        ("lower", since, -6, 10),
+        ("upper", now, 5, 30),
+        ("future", now + tick, -6, 444),
+    )
+    for label, instant, hours, latency in stamps:
+        recorded = instant.astimezone(timezone(timedelta(hours=hours))).isoformat()
+        await db_repo.add_execution_log(
+            ExecutionLogDTO(
+                None, tid, "completed", latency, label, executed_at=recorded
+            )
+        )
+    # Legacy naive SQLite timestamps use UTC; damaged dates are not evidence
+    # of either an observation inside the report or an expired record.
+    for label, stamp in (
+        ("naive", now.replace(tzinfo=None).isoformat(" ")),
+        ("invalid", "not a date"),
+    ):
+        await db_repo.add_execution_log(
+            ExecutionLogDTO(None, tid, "completed", 20, label, executed_at=stamp)
+        )
+    for report in (
+        await db_repo.get_task_stats(tid, 9210),
+        await db_repo.get_analytics_summary(9210),
+    ):
+        assert report["checks_24h"] == 3
+        assert report["avg_latency_ms"] == 20.0
+        assert report["p95_latency_ms"] == 30.0
+
+    assert await db_repo.prune_old_logs(retention_days=1) == 1
+    assert {log.details for log in await db_repo.get_task_logs(tid)} == {
+        "lower",
+        "upper",
+        "future",
+        "naive",
+        "invalid",
+    }
+
+
+@pytest.mark.asyncio
+async def test_history_reports_do_not_show_rolled_back_incidents(db_repo, monkeypatch):
+    user_id = 9211
+    await db_repo.upsert_user(UserDTO(user_id, "fixture", "Fixture"))
+    task_id = await db_repo.create_task(
+        TaskDTO(None, user_id, "Local fixture", "offline", "fixture.invalid")
+    )
+    before_commit = asyncio.Event()
+
+    async def pause_commit():
+        before_commit.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(db_repo._db, "commit", pause_commit)
+    writer = asyncio.create_task(
+        db_repo.add_execution_log(
+            ExecutionLogDTO(None, task_id, "failed", 12, "rolled back fixture")
+        )
+    )
+    started = [asyncio.Event(), asyncio.Event()]
+
+    async def read(start, query):
+        start.set()
+        return await query
+
+    readers = []
+    try:
+        await asyncio.wait_for(before_commit.wait(), 2)
+        readers = [
+            asyncio.create_task(
+                read(started[0], db_repo.get_task_logs(task_id, user_id=user_id))
+            ),
+            asyncio.create_task(
+                read(started[1], db_repo.get_recent_incidents(user_id))
+            ),
+        ]
+        await asyncio.wait_for(asyncio.gather(*(s.wait() for s in started)), 2)
+    finally:
+        writer.cancel()
+        await asyncio.gather(writer, return_exceptions=True)
+    history, incidents = await asyncio.wait_for(asyncio.gather(*readers), 2)
+    assert history == []
+    assert incidents == []

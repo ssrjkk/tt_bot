@@ -79,7 +79,7 @@ from src.keyboards import (
     task_actions_kb,
     tasks_list_kb,
 )
-from src.models import TaskDTO, UserDTO
+from src.models import ExecutionLogDTO, TaskDTO, UserDTO
 
 TELEGRAM_MAX_LEN = 4096
 
@@ -984,3 +984,74 @@ def test_parse_link_args_shapes():
     assert _parse_link_args("/link a 5") == (None, None, False)
     assert _parse_link_args("/link 5 шесть") == (None, None, False)
     assert _parse_link_args(None) == (None, None, False)
+
+
+def test_empty_report_shows_no_measurements():
+    stats = {
+        "total": 0,
+        "completed": 0,
+        "failed": 0,
+        "pending": 0,
+        "checks_24h": 0,
+        "suppressed_24h": 0,
+        "uptime_24h_pct": 100.0,
+        "avg_latency_ms": 0.0,
+        "p95_latency_ms": 0.0,
+    }
+    home = handlers_module._render_home_text(stats)
+    report = _render_stats_text(stats)
+    assert "SLA 24ч: нет данных" in home
+    assert "100.0%" not in report
+    assert "0.0 мс" not in report
+    assert report.count("нет данных") == 3
+    measured = {**stats, "checks_24h": 1}
+    assert "100.0%" in handlers_module._render_home_text(measured)
+    assert "100.0%" in _render_stats_text(measured)
+
+
+def test_report_card_remains_readable_with_invalid_stored_latency():
+    stats = {
+        "total": 1,
+        "completed": 1,
+        "failed": 0,
+        "pending": 0,
+        "checks_24h": 2,
+        "suppressed_24h": 0,
+        "uptime_24h_pct": 100.0,
+        "latency_samples_24h": 1,
+        "avg_latency_ms": 0.0,
+        "p95_latency_ms": 0.0,
+    }
+    task = TaskDTO(
+        id=1,
+        user_id=1,
+        title="Fixture",
+        category="backend",
+        target_endpoint="https://example.invalid",
+    )
+    logs = [
+        ExecutionLogDTO(
+            id=2,
+            task_id=1,
+            result_status="completed",
+            latency_ms=float("inf"),
+            details="fixture",
+        ),
+        ExecutionLogDTO(
+            id=1,
+            task_id=1,
+            result_status="completed",
+            latency_ms=0.0,
+            details="fixture",
+        ),
+    ]
+    text = _render_task_card(task, logs, stats)
+    assert "P95 <code>0.0 мс</code>" in text
+    assert "измерений 1/2" in text
+    assert "▁?" in text
+    assert "inf" not in text
+    assert "Измерений latency: <b>1/2</b>" in _render_stats_text(stats)
+
+    unknown = {**stats, "latency_samples_24h": 0}
+    assert "P95 <code>нет данных</code>" in _render_task_card(task, logs[:1], unknown)
+    assert _render_stats_text(unknown).count("нет данных") == 2
