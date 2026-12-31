@@ -958,3 +958,48 @@ async def test_offset_logs_use_instants_in_rolling_reports_and_retention(
         "naive",
         "invalid",
     }
+
+
+@pytest.mark.asyncio
+async def test_history_reports_do_not_show_rolled_back_incidents(db_repo, monkeypatch):
+    user_id = 9211
+    await db_repo.upsert_user(UserDTO(user_id, "fixture", "Fixture"))
+    task_id = await db_repo.create_task(
+        TaskDTO(None, user_id, "Local fixture", "offline", "fixture.invalid")
+    )
+    before_commit = asyncio.Event()
+
+    async def pause_commit():
+        before_commit.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(db_repo._db, "commit", pause_commit)
+    writer = asyncio.create_task(
+        db_repo.add_execution_log(
+            ExecutionLogDTO(None, task_id, "failed", 12, "rolled back fixture")
+        )
+    )
+    started = [asyncio.Event(), asyncio.Event()]
+
+    async def read(start, query):
+        start.set()
+        return await query
+
+    readers = []
+    try:
+        await asyncio.wait_for(before_commit.wait(), 2)
+        readers = [
+            asyncio.create_task(
+                read(started[0], db_repo.get_task_logs(task_id, user_id=user_id))
+            ),
+            asyncio.create_task(
+                read(started[1], db_repo.get_recent_incidents(user_id))
+            ),
+        ]
+        await asyncio.wait_for(asyncio.gather(*(s.wait() for s in started)), 2)
+    finally:
+        writer.cancel()
+        await asyncio.gather(writer, return_exceptions=True)
+    history, incidents = await asyncio.wait_for(asyncio.gather(*readers), 2)
+    assert history == []
+    assert incidents == []

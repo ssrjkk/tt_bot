@@ -838,6 +838,7 @@ class DatabaseRepository:
         await self._db.commit()
         return cursor.lastrowid
 
+    @_consistent_read
     async def get_task_logs(
         self, task_id: int, limit: int = 10, user_id: Optional[int] = None
     ) -> List[ExecutionLogDTO]:
@@ -860,6 +861,7 @@ class DatabaseRepository:
         rows = await cursor.fetchall()
         return [_row_to_log(r) for r in rows]
 
+    @_consistent_read
     async def get_recent_incidents(
         self, user_id: int, limit: int = 10
     ) -> List[Dict[str, Any]]:
